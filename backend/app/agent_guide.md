@@ -80,12 +80,17 @@ planned for today or later. Oldest first:
 GET /api/items/review?today=2026-12-12&days=14
 ```
 
-Then, per task: `PATCH` it (done, new `due_on`, `status: "backlog"` for someday), `DELETE` it,
-or keep it unchanged for another round with:
+Decide on each task with one call (`action`: `done`, `schedule` + `due_on`, `keep`, `someday`
+→ backlog, `delete` → trash). Every decision can be undone exactly, which puts the task back
+in the review:
 
 ```
 POST /api/items/{id}/review
+{ "action": "schedule", "due_on": "2026-12-20" }
+POST /api/items/{id}/review/undo
 ```
+
+Ask the user before deciding for them.
 
 Delete moves an item to the trash (restorable for a while):
 

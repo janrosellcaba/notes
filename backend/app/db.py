@@ -227,6 +227,7 @@ class Database:
             "starts_on": "TEXT",
             "assignee": "TEXT",
             "reviewed_at": "TEXT",
+            "review_undo": "TEXT",
         }
         for name, kind in additions.items():
             if name not in present:

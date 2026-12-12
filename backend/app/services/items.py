@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import calendar
+import json
 import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -337,14 +338,69 @@ async def list_stale_tasks(
     return [to_item(row) for row in rows]
 
 
-async def mark_reviewed(db: Database, user_id: str, item_id: str) -> Item:
-    """Keep a task as is, but take it out of the review until it goes stale again."""
+ReviewAction = str  # "keep" | "done" | "someday" | "schedule" | "delete"
+_UNDO_FIELDS = ("status", "due_on", "completed_at", "updated_at", "reviewed_at", "deleted_at")
+
+
+async def review_task(
+    db: Database, user_id: str, item_id: str, action: ReviewAction, due_on: str | None = None
+) -> Item | None:
+    """Apply one review decision and remember the task as it was, so it can be undone.
+
+    Returns the task, or None when it went to the trash.
+    """
     current = await get_item(db, user_id, item_id)
     if current.type != "task":
         field_error("type", "Only tasks can be reviewed")
+    if action == "schedule" and (due_on is None or not _valid_day(due_on)):
+        field_error("due_on", "due_on must be YYYY-MM-DD")
+    row = await db.fetchone(
+        f"SELECT {', '.join(_UNDO_FIELDS)} FROM items WHERE id = ? AND user_id = ?",
+        (item_id, user_id),
+    )
+    assert row is not None
+    snapshot = json.dumps({field: row[field] for field in _UNDO_FIELDS})
+    now = utc_now()
+    if action == "keep":
+        sets = {"reviewed_at": now}
+    elif action == "done":
+        sets = {
+            "status": "done",
+            "completed_at": _completed_at(current.status, "done", current.completed_at, now),
+            "updated_at": now,
+        }
+    elif action == "someday":
+        sets = {"status": "backlog", "completed_at": None, "updated_at": now}
+    elif action == "schedule":
+        sets = {"due_on": due_on, "updated_at": now}
+    elif action == "delete":
+        sets = {"deleted_at": now, "updated_at": now}
+    else:
+        field_error("action", "Unknown review action")
+    assignments = ", ".join(f"{field} = ?" for field in sets)
     await db.execute(
-        "UPDATE items SET reviewed_at = ? WHERE id = ? AND user_id = ?",
-        (utc_now(), item_id, user_id),
+        f"UPDATE items SET {assignments}, review_undo = ? WHERE id = ? AND user_id = ?",
+        (*sets.values(), snapshot, item_id, user_id),
+    )
+    return None if action == "delete" else await get_item(db, user_id, item_id)
+
+
+async def undo_review(db: Database, user_id: str, item_id: str) -> Item:
+    """Put a task back exactly as it was before its last review decision."""
+    row = await db.fetchone(
+        "SELECT review_undo FROM items WHERE id = ? AND user_id = ?",
+        (item_id, user_id),
+    )
+    if row is None:
+        raise AppError(404, "Item not found", "not_found")
+    if not row["review_undo"]:
+        raise AppError(409, "Nothing to undo for this task", "nothing_to_undo")
+    snapshot = json.loads(row["review_undo"])
+    values = [snapshot.get(field) for field in _UNDO_FIELDS]
+    assignments = ", ".join(f"{field} = ?" for field in _UNDO_FIELDS)
+    await db.execute(
+        f"UPDATE items SET {assignments}, review_undo = NULL WHERE id = ? AND user_id = ?",
+        (*values, item_id, user_id),
     )
     return await get_item(db, user_id, item_id)
 

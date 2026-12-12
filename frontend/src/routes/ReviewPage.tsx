@@ -8,27 +8,37 @@ import { EmptyState } from "../components/ui/EmptyState";
 import { Kbd } from "../components/ui/Kbd";
 import { PageHeader } from "../components/ui/PageHeader";
 import { PriorityMark } from "../components/ui/PriorityMark";
-import { deleteItem, errorMessage, keepReviewed, listReview, patchItem } from "../lib/api";
-import { invalidateItemViews } from "../lib/cache";
+import { errorMessage, listReview, reviewTask, undoReview, type ReviewAction } from "../lib/api";
 import { addDays, formatShortDate, todayISO } from "../lib/dates";
 import { FIELD } from "../lib/field";
-import { useI18n } from "../lib/i18n";
+import { useI18n, type MessageKey } from "../lib/i18n";
 import { queryKeys } from "../lib/queryKeys";
 import { isEditableTarget } from "../lib/shortcuts";
 import { useUi } from "../stores/ui";
 import type { Item } from "../types/api";
 
-type Action = "done" | "keep" | "someday" | "delete" | "skip";
+type Decision = { item: Item; action: ReviewAction; dueOn?: string };
 
-const KEYS: Record<string, Action | "schedule"> = {
+const KEYS: Record<string, ReviewAction | "schedule-menu" | "skip" | "undo"> = {
   d: "done",
   k: "keep",
-  s: "schedule",
+  s: "schedule-menu",
   b: "someday",
   x: "delete",
   j: "skip",
   ArrowRight: "skip",
+  z: "undo",
 };
+
+const ACTION_LABEL: Record<ReviewAction, MessageKey> = {
+  done: "review.didDone",
+  keep: "review.didKeep",
+  someday: "review.didSomeday",
+  schedule: "review.didSchedule",
+  delete: "review.didDelete",
+};
+
+const UPCOMING = 6;
 
 function daysSince(iso: string, now = Date.now()): number {
   return Math.max(0, Math.floor((now - Date.parse(iso)) / 86_400_000));
@@ -40,43 +50,51 @@ function nextMonday(today: string): string {
   return addDays(today, ((8 - weekday) % 7) || 7);
 }
 
+function invalidateOtherViews(queryClient: ReturnType<typeof useQueryClient>, id: string) {
+  // Not the review list itself: it would reshuffle under the user's hands.
+  void queryClient.invalidateQueries({ queryKey: ["home"] });
+  void queryClient.invalidateQueries({ queryKey: ["item", id] });
+  void queryClient.invalidateQueries({
+    predicate: (query) => query.queryKey[0] === "items" && query.queryKey[1] !== "review",
+  });
+}
+
 export function ReviewPage() {
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const pushToast = useUi((state) => state.pushToast);
   const today = todayISO();
-  const queue = useQuery({ queryKey: queryKeys.review(today), queryFn: () => listReview(today) });
-  // Handled ids leave the local queue at once; the server agrees on the next fetch.
-  const [handled, setHandled] = useState<Set<string>>(() => new Set());
+  // Fetched once per visit; decisions are tracked locally so nothing jumps around.
+  const queue = useQuery({
+    queryKey: queryKeys.review(today),
+    queryFn: () => listReview(today),
+    refetchOnWindowFocus: false,
+  });
+  const [decisions, setDecisions] = useState<Decision[]>([]);
+  const [skipped, setSkipped] = useState<Set<string>>(() => new Set());
+  const [focusId, setFocusId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [scheduling, setScheduling] = useState(false);
-  const [reviewed, setReviewed] = useState(0);
 
-  const rows = (queue.data?.items ?? []).filter((item) => !handled.has(item.id));
-  const current: Item | undefined = rows[0];
-  const total = rows.length + reviewed;
+  const decided = new Set(decisions.map((decision) => decision.item.id));
+  const open = (queue.data?.items ?? []).filter((item) => !decided.has(item.id));
+  // Skipped tasks go to the back of the line.
+  const ordered = [...open.filter((item) => !skipped.has(item.id)), ...open.filter((item) => skipped.has(item.id))];
+  const current: Item | undefined = ordered.find((item) => item.id === focusId) ?? ordered[0];
+  const upcoming = ordered.filter((item) => item.id !== current?.id).slice(0, UPCOMING);
+  const total = open.length + decisions.length;
+  const last = decisions[0];
 
-  function advance(id: string, counts = true) {
-    setHandled((previous) => new Set(previous).add(id));
-    if (counts) setReviewed((value) => value + 1);
-    setScheduling(false);
-  }
-
-  async function run(action: Action) {
+  async function decide(action: ReviewAction, dueOn?: string) {
     if (!current || busy) return;
-    if (action === "skip") {
-      advance(current.id, false);
-      return;
-    }
     setBusy(true);
-    const id = current.id;
+    const item = current;
     try {
-      if (action === "done") await patchItem(id, { status: "done" });
-      else if (action === "someday") await patchItem(id, { status: "backlog" });
-      else if (action === "keep") await keepReviewed(id);
-      else await deleteItem(id);
-      advance(id);
-      invalidateItemViews(queryClient, id);
+      await reviewTask(item.id, action, dueOn);
+      setDecisions((list) => [{ item, action, dueOn }, ...list]);
+      setFocusId(null);
+      setScheduling(false);
+      invalidateOtherViews(queryClient, item.id);
     } catch (error) {
       const message = errorMessage(error);
       if (message) pushToast(message);
@@ -85,37 +103,57 @@ export function ReviewPage() {
     }
   }
 
-  async function schedule(dueOn: string) {
-    if (!current || busy || !dueOn) return;
+  async function undo(decision: Decision | undefined) {
+    if (!decision || busy) return;
     setBusy(true);
-    const id = current.id;
     try {
-      await patchItem(id, { due_on: dueOn });
-      advance(id);
-      invalidateItemViews(queryClient, id);
+      const restored = await undoReview(decision.item.id);
+      setDecisions((list) => list.filter((entry) => entry.item.id !== decision.item.id));
+      // Show the restored task again, with its restored fields.
+      queryClient.setQueryData(queryKeys.review(today), (old: typeof queue.data) =>
+        old ? { ...old, items: old.items.map((item) => (item.id === restored.id ? restored : item)) } : old,
+      );
+      setFocusId(restored.id);
+      invalidateOtherViews(queryClient, restored.id);
     } catch (error) {
       const message = errorMessage(error);
       if (message) pushToast(message);
     } finally {
       setBusy(false);
     }
+  }
+
+  function skip() {
+    if (!current) return;
+    setSkipped((set) => new Set(set).add(current.id));
+    setFocusId(null);
+    setScheduling(false);
   }
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (event.metaKey || event.ctrlKey || event.altKey || isEditableTarget(event.target)) return;
+      if (event.altKey || isEditableTarget(event.target)) return;
       if (useUi.getState().overlays.length > 0) return;
-      const action = KEYS[event.key];
+      const undoChord = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z";
+      if ((event.metaKey || event.ctrlKey) && !undoChord) return;
+      const action = undoChord ? "undo" : KEYS[event.key];
       if (!action) return;
       // Capture phase: "d" is also the global "today panel" shortcut.
       event.preventDefault();
       event.stopPropagation();
-      if (action === "schedule") setScheduling((value) => !value);
-      else void run(action);
+      if (action === "undo") void undo(decisions[0]);
+      else if (action === "skip") skip();
+      else if (action === "schedule-menu") setScheduling((value) => !value);
+      else void decide(action);
     }
     window.addEventListener("keydown", onKey, { capture: true });
     return () => window.removeEventListener("keydown", onKey, { capture: true });
   });
+
+  function describe(decision: Decision): string {
+    const label = t(ACTION_LABEL[decision.action]);
+    return decision.action === "schedule" && decision.dueOn ? `${label} ${formatShortDate(decision.dueOn)}` : label;
+  }
 
   const choices: { label: string; value: string }[] = [
     { label: t("task.today"), value: today },
@@ -124,14 +162,23 @@ export function ReviewPage() {
     { label: t("review.inAWeek"), value: addDays(today, 7) },
   ];
 
+  const actions: { action: ReviewAction | "schedule-menu" | "skip"; label: MessageKey; help: MessageKey; key: string }[] = [
+    { action: "done", label: "review.done", help: "review.helpDone", key: "D" },
+    { action: "schedule-menu", label: "review.schedule", help: "review.helpSchedule", key: "S" },
+    { action: "keep", label: "review.keep", help: "review.helpKeep", key: "K" },
+    { action: "someday", label: "review.someday", help: "review.helpSomeday", key: "B" },
+    { action: "delete", label: "review.delete", help: "review.helpDelete", key: "X" },
+    { action: "skip", label: "review.skip", help: "review.helpSkip", key: "J" },
+  ];
+
   return (
-    <div className="mx-auto flex w-full max-w-2xl flex-col gap-4">
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-4">
       <PageHeader
         title={t("review.title")}
         actions={
           total > 0 ? (
             <span className="font-mono text-[13px] text-fg-muted">
-              {Math.min(reviewed + 1, total)} / {total}
+              {decisions.length} / {total}
             </span>
           ) : null
         }
@@ -139,79 +186,164 @@ export function ReviewPage() {
         <p className="text-[13px] text-fg-muted">{t("review.detail")}</p>
       </PageHeader>
 
-      {queue.isPending ? <p className="font-mono text-[13px] text-fg-muted">{t("common.loading")}</p> : null}
-      {!queue.isPending && !current ? (
-        <EmptyState>{reviewed > 0 ? t("review.finished") : t("review.empty")}</EmptyState>
+      {last ? (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-3 rounded-[10px] border border-border bg-elevated px-4 py-2.5 text-[13px]"
+        >
+          <span className="min-w-0 flex-1 truncate">
+            <span className="text-fg-muted">{describe(last)} · </span>
+            {last.item.title || t("common.untitled")}
+          </span>
+          <Button variant="consult" disabled={busy} onClick={() => void undo(last)}>
+            {t("review.undo")} <Kbd>Z</Kbd>
+          </Button>
+        </div>
       ) : null}
 
-      {current ? (
-        <article className="flex flex-col gap-4 rounded-[12px] border border-border bg-elevated p-5">
-          <div className="flex flex-wrap items-center gap-2">
-            {current.project ? (
-              <ContextBadge
-                name={current.project.name}
-                color={current.project.context.color}
-                icon={current.project.context.icon}
-              />
-            ) : (
-              <span className="text-[13px] text-fg-muted">{t("tasks.noProject")}</span>
-            )}
-            <PriorityMark priority={current.priority} showLabel />
-            {current.status === "in_progress" ? (
-              <span className="text-[13px] text-fg-secondary">{t("review.inProgress")}</span>
-            ) : null}
-          </div>
-          <Link to={`/item/${current.id}`} className="text-[18px] font-medium hover:underline">
-            {current.title || t("common.untitled")}
-          </Link>
-          <p className="font-mono text-[12px] text-fg-muted">
-            {t("review.age")
-              .replace("{created}", String(daysSince(current.created_at)))
-              .replace("{touched}", String(daysSince(current.updated_at)))}
-            {current.subtask_total > 0 ? ` · ${current.subtask_done}/${current.subtask_total}` : null}
-            {current.due_on ? ` · ${t("review.wasDue")} ${formatShortDate(current.due_on)}` : null}
-          </p>
-
-          <div className="flex flex-wrap gap-2">
-            <Button variant="go" disabled={busy} onClick={() => void run("done")}>
-              {t("review.done")} <Kbd>D</Kbd>
-            </Button>
-            <Button variant="consult" disabled={busy} onClick={() => setScheduling((value) => !value)}>
-              {t("review.schedule")} <Kbd>S</Kbd>
-            </Button>
-            <Button variant="consult" disabled={busy} onClick={() => void run("keep")}>
-              {t("review.keep")} <Kbd>K</Kbd>
-            </Button>
-            <Button variant="consult" disabled={busy} onClick={() => void run("someday")}>
-              {t("review.someday")} <Kbd>B</Kbd>
-            </Button>
-            <Button variant="consult" tone="danger" disabled={busy} onClick={() => void run("delete")}>
-              {t("review.delete")} <Kbd>X</Kbd>
-            </Button>
-            <Button variant="consult" disabled={busy} onClick={() => void run("skip")}>
-              {t("review.skip")} <Kbd>J</Kbd>
-            </Button>
-          </div>
-
-          {scheduling ? (
-            <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-4">
-              {choices.map((choice) => (
-                <Button key={choice.value} variant="consult" disabled={busy} onClick={() => void schedule(choice.value)}>
-                  {choice.label}
-                </Button>
-              ))}
-              <input
-                type="date"
-                min={today}
-                aria-label={t("review.pickDate")}
-                className={`${FIELD} w-auto`}
-                onChange={(event) => void schedule(event.target.value)}
-              />
-            </div>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
+        <div className="flex flex-col gap-4">
+          {queue.isPending ? <p className="font-mono text-[13px] text-fg-muted">{t("common.loading")}</p> : null}
+          {!queue.isPending && !current ? (
+            <EmptyState>{decisions.length > 0 ? t("review.finished") : t("review.empty")}</EmptyState>
           ) : null}
-          <p className="text-[12px] text-fg-muted">{t("review.hint")}</p>
-        </article>
-      ) : null}
+
+          {current ? (
+            <article className="flex flex-col gap-4 rounded-[12px] border border-border bg-elevated p-5">
+              <div className="flex flex-wrap items-center gap-2">
+                {current.project ? (
+                  <ContextBadge
+                    name={current.project.name}
+                    color={current.project.context.color}
+                    icon={current.project.context.icon}
+                  />
+                ) : (
+                  <span className="text-[13px] text-fg-muted">{t("tasks.noProject")}</span>
+                )}
+                <PriorityMark priority={current.priority} showLabel />
+                {current.status === "in_progress" ? (
+                  <span className="text-[13px] text-fg-secondary">{t("review.inProgress")}</span>
+                ) : null}
+              </div>
+              <Link to={`/item/${current.id}`} className="text-[18px] font-medium hover:underline">
+                {current.title || t("common.untitled")}
+              </Link>
+              <p className="font-mono text-[12px] text-fg-muted">
+                {t("review.age")
+                  .replace("{created}", String(daysSince(current.created_at)))
+                  .replace("{touched}", String(daysSince(current.updated_at)))}
+                {current.subtask_total > 0 ? ` · ${current.subtask_done}/${current.subtask_total}` : null}
+                {current.due_on ? ` · ${t("review.wasDue")} ${formatShortDate(current.due_on)}` : null}
+              </p>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {actions.map((entry) => (
+                  <button
+                    key={entry.action}
+                    type="button"
+                    disabled={busy}
+                    className={`flex items-start gap-3 rounded-[8px] border px-3 py-2 text-left hover:bg-interactive disabled:opacity-50 ${
+                      entry.action === "delete" ? "border-border text-status-blocked" : "border-border"
+                    } ${entry.action === "schedule-menu" && scheduling ? "bg-interactive" : ""}`}
+                    onClick={() => {
+                      if (entry.action === "skip") skip();
+                      else if (entry.action === "schedule-menu") setScheduling((value) => !value);
+                      else void decide(entry.action);
+                    }}
+                  >
+                    <Kbd>{entry.key}</Kbd>
+                    <span className="flex flex-col">
+                      <span className="text-[13px] font-medium">{t(entry.label)}</span>
+                      <span className="text-[12px] text-fg-muted">{t(entry.help)}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              {scheduling ? (
+                <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-4">
+                  {choices.map((choice) => (
+                    <Button
+                      key={choice.value}
+                      variant="consult"
+                      disabled={busy}
+                      onClick={() => void decide("schedule", choice.value)}
+                    >
+                      {choice.label}
+                    </Button>
+                  ))}
+                  <input
+                    type="date"
+                    min={today}
+                    aria-label={t("review.pickDate")}
+                    className={`${FIELD} w-auto`}
+                    onChange={(event) => {
+                      if (event.target.value) void decide("schedule", event.target.value);
+                    }}
+                  />
+                </div>
+              ) : null}
+              <p className="text-[12px] text-fg-muted">{t("review.safety")}</p>
+            </article>
+          ) : null}
+        </div>
+
+        <aside className="flex flex-col gap-4">
+          {upcoming.length > 0 ? (
+            <section>
+              <h2 className="mb-1.5 text-[12px] text-fg-muted">
+                {t("review.next")} · {ordered.length - 1}
+              </h2>
+              <ul className="flex flex-col">
+                {upcoming.map((item) => (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      className="flex min-h-8 w-full items-center gap-2 rounded-md px-1.5 text-left text-[13px] text-fg-secondary hover:bg-interactive hover:text-fg"
+                      title={t("review.jump")}
+                      onClick={() => {
+                        setFocusId(item.id);
+                        setScheduling(false);
+                      }}
+                    >
+                      <span
+                        className="h-1.5 w-1.5 shrink-0 rounded-full"
+                        style={{ background: item.project?.context.color ?? "var(--color-fg-muted)" }}
+                        aria-hidden
+                      />
+                      <span className="truncate">{item.title || t("common.untitled")}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+
+          {decisions.length > 0 ? (
+            <section>
+              <h2 className="mb-1.5 text-[12px] text-fg-muted">{t("review.history")}</h2>
+              <ul className="flex flex-col">
+                {decisions.map((decision) => (
+                  <li key={decision.item.id} className="flex min-h-8 items-center gap-2 px-1.5 text-[13px]">
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate">{decision.item.title || t("common.untitled")}</span>
+                      <span className="block text-[11px] text-fg-muted">{describe(decision)}</span>
+                    </span>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      className="shrink-0 rounded-md px-2 py-1 text-[12px] text-fg-secondary hover:bg-interactive hover:text-fg"
+                      onClick={() => void undo(decision)}
+                    >
+                      {t("review.undo")}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+        </aside>
+      </div>
     </div>
   );
 }

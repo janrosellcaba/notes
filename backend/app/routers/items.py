@@ -1,10 +1,11 @@
 """Item routes, including the AI stub."""
 
 from datetime import UTC, datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, Header, Query, Response, UploadFile
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict
 
 from app.db import Database
 from app.deps import CurrentUser, get_current_user, get_db
@@ -80,14 +81,33 @@ async def review_queue(
     return ItemList(items=found, next_cursor=None)
 
 
-@router.post("/{item_id}/review", response_model=Item)
-async def mark_reviewed(
+class ReviewDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["keep", "done", "someday", "schedule", "delete"] = "keep"
+    due_on: str | None = None
+
+
+@router.post("/{item_id}/review", response_model=Item | None)
+async def review_task(
+    item_id: str,
+    body: ReviewDecision | None = None,
+    user: CurrentUser = Depends(get_current_user),
+    db: Database = Depends(get_db),
+) -> Item | None:
+    """Apply a review decision (default: keep). Undo it with POST /{item_id}/review/undo."""
+    decision = body or ReviewDecision()
+    return await items.review_task(db, user.id, item_id, decision.action, decision.due_on)
+
+
+@router.post("/{item_id}/review/undo", response_model=Item)
+async def undo_review(
     item_id: str,
     user: CurrentUser = Depends(get_current_user),
     db: Database = Depends(get_db),
 ) -> Item:
-    """Keep the task unchanged; it leaves the review until it goes stale again."""
-    return await items.mark_reviewed(db, user.id, item_id)
+    """Put the task back exactly as it was before its last review decision."""
+    return await items.undo_review(db, user.id, item_id)
 
 
 @router.post("", response_model=Item, status_code=201)

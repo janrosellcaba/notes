@@ -214,8 +214,15 @@ export function listReview(today: string, days = 14): Promise<ItemList> {
   return api<ItemList>(`/api/items/review?${params}`);
 }
 
-export function keepReviewed(id: string): Promise<Item> {
-  return api<Item>(`/api/items/${encodeURIComponent(id)}/review`, { method: "POST" });
+export type ReviewAction = "keep" | "done" | "someday" | "schedule" | "delete";
+
+export function reviewTask(id: string, action: ReviewAction, dueOn?: string): Promise<Item | null> {
+  const body = action === "schedule" ? { action, due_on: dueOn } : { action };
+  return api<Item | null>(`/api/items/${encodeURIComponent(id)}/review`, { method: "POST", body });
+}
+
+export function undoReview(id: string): Promise<Item> {
+  return api<Item>(`/api/items/${encodeURIComponent(id)}/review/undo`, { method: "POST" });
 }
 
 export function listTrash(): Promise<ItemList> {
