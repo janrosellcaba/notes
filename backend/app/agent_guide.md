@@ -73,6 +73,20 @@ Full-text search across titles, bodies and transcripts:
 GET /api/search?q=offer&limit=20
 ```
 
+Review stale tasks — open, top-level, untouched for `days` days (default 14), and not
+planned for today or later. Oldest first:
+
+```
+GET /api/items/review?today=2026-12-12&days=14
+```
+
+Then, per task: `PATCH` it (done, new `due_on`, `status: "backlog"` for someday), `DELETE` it,
+or keep it unchanged for another round with:
+
+```
+POST /api/items/{id}/review
+```
+
 Delete moves an item to the trash (restorable for a while):
 
 ```
