@@ -48,6 +48,18 @@ POST /api/items
 { "type": "task", "title": "Send the offer", "project_id": "<id or null>", "due_on": "2026-12-15", "priority": "high" }
 ```
 
+Or capture one line the way the user types it. The server resolves the project, date and
+priority in the user's timezone and keeps the rest as the title:
+
+```
+POST /api/capture
+{ "text": "Send the offer #metalo dl !" }
+```
+
+Syntax: `#project` (accents/case ignored, a unique prefix is enough), `!` high, `!!` urgent,
+`avui`/`demà`/`today`/`tomorrow`, a weekday (`dl`…`dg`, `monday`, `lunes`; never today), or
+`15/12` (a past date rolls to next year). Unknown `#words` stay in the title.
+
 List open tasks (done and cancelled are excluded unless `include_done=true`):
 
 ```

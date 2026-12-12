@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from uuid import uuid4
 
@@ -17,7 +18,7 @@ from starlette.types import Scope
 from app.config import Settings, validate_startup
 from app.db import Database
 from app.errors import register_exception_handlers
-from app.routers import auth, backup, calendar, contexts, docs, health, home, integrations, items, projects, search
+from app.routers import auth, backup, calendar, capture, contexts, docs, health, home, integrations, items, projects, search
 from app.routers import settings as settings_router
 from app.routers.auth import ensure_admin_user
 from app.services.items import purge_expired_trash
@@ -74,9 +75,18 @@ async def lifespan(app: FastAPI):
     await tenancy.purge_legacy_shared_demo(database)
     await purge_expired_trash(database)
     app.state.http = httpx.AsyncClient(timeout=httpx.Timeout(15.0))
+    background: asyncio.Task | None = None
+    if settings.telegram_ready:
+        from app.services import telegram
+
+        background = asyncio.create_task(telegram.run(app))
     try:
         yield
     finally:
+        if background is not None:
+            background.cancel()
+            with suppress(asyncio.CancelledError):
+                await background
         await app.state.http.aclose()
         await database.close()
 
@@ -146,6 +156,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(backup.router)
     app.include_router(integrations.router)
     app.include_router(calendar.router)
+    app.include_router(capture.router)
     if STATIC_DIR.is_dir():
         app.mount("/", SPAStaticFiles(directory=STATIC_DIR, html=True), name="spa")
     return app

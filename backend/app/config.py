@@ -36,6 +36,15 @@ class Settings(BaseSettings):
     google_redirect_uri: str = ""
     ms_graph_client_id: str = ""
 
+    # Telegram bot: capture by message and a morning brief. The chat id locks the bot to one chat.
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+    telegram_brief_time: str = "08:30"
+    telegram_brief_weekends: bool = False
+    # Fathom: action items from recorded meetings become tasks.
+    fathom_webhook_secret: str = ""
+    fathom_assignee_emails: str = ""
+
     @property
     def google_calendar_ready(self) -> bool:
         return bool(self.google_client_id.strip() and self.google_client_secret.strip())
@@ -46,6 +55,14 @@ class Settings(BaseSettings):
             return self.google_redirect_uri.strip()
         origin = self.allowed_origin_list[0] if self.allowed_origin_list else ""
         return f"{origin}/api/oauth/google/callback"
+
+    @property
+    def telegram_ready(self) -> bool:
+        return bool(self.telegram_bot_token.strip())
+
+    @property
+    def public_origin(self) -> str:
+        return self.allowed_origin_list[0] if self.allowed_origin_list else ""
 
     @property
     def database_path(self) -> Path:

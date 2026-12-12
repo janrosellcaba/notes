@@ -228,6 +228,8 @@ class Database:
             "assignee": "TEXT",
             "reviewed_at": "TEXT",
             "review_undo": "TEXT",
+            "scheduled_at": "TEXT",
+            "duration_min": "INTEGER",
         }
         for name, kind in additions.items():
             if name not in present:
@@ -296,6 +298,7 @@ class Database:
         await self._migrate_blocked_to_cancelled()
         await self._ensure_tenancy()
         await self._ensure_calendar()
+        await ensure_webhook_table(self._connection())
 
     async def _ensure_calendar(self) -> None:
         """Connected calendar accounts (OAuth tokens) and the calendars they expose."""
@@ -478,3 +481,17 @@ class Transaction:
         rows = await cursor.fetchall()
         await cursor.close()
         return list(rows)
+
+
+async def ensure_webhook_table(conn) -> None:
+    """Delivery ids of incoming webhooks, so a resent event is applied once."""
+    await conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS webhook_events (
+          source TEXT NOT NULL,
+          event_id TEXT NOT NULL,
+          received_at TEXT NOT NULL,
+          PRIMARY KEY (source, event_id)
+        )
+        """
+    )
