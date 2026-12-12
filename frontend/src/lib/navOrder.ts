@@ -1,12 +1,14 @@
 export type NavId = "home" | "tasks" | "review" | "notes" | "meetings" | "calendar" | "projects" | "trash";
 
-/** Desktop sidebar primary destinations (Trash lives in the footer). */
+/**
+ * Desktop sidebar primary destinations (Trash lives in the footer).
+ * Notes and meetings are left out on purpose: the app is used as a task manager.
+ * Their pages still answer at /notes and /meetings for existing items.
+ */
 export const DEFAULT_NAV_ORDER = [
   "home",
   "tasks",
   "review",
-  "notes",
-  "meetings",
   "calendar",
   "projects",
 ] as const satisfies readonly Exclude<NavId, "trash">[];
@@ -16,8 +18,6 @@ export const MOBILE_PRIMARY: readonly ("home" | "tasks")[] = ["home", "tasks"] a
 
 export const MOBILE_MORE: readonly NavId[] = [
   "review",
-  "notes",
-  "meetings",
   "calendar",
   "projects",
   "trash",

@@ -203,7 +203,8 @@ export function ProjectDetailPage() {
   const isActive = current.status === "active";
   const meetingRows = [...(meetings.data?.items ?? [])].sort((left, right) => right.created_at.localeCompare(left.created_at));
   const nested = nestTasks(tasks.data?.items ?? []);
-  const tabs: Tab[] = ["tasks", "notes", "meetings", "calendar"];
+  // Notes and meetings tabs stay reachable through ?tab= links, but are not listed.
+  const tabs: Tab[] = ["tasks", "calendar"];
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">

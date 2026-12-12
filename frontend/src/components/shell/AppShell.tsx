@@ -40,13 +40,7 @@ export function AppShell() {
       }
       if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
       const key = event.key.toLowerCase();
-      if (key === "c") {
-        event.preventDefault();
-        event.stopPropagation();
-        useUi.getState().openCapture({ type: "note", projectId: null });
-        return;
-      }
-      if (key === "t") {
+      if (key === "c" || key === "t") {
         event.preventDefault();
         event.stopPropagation();
         useUi.getState().openCapture({ type: "task" });

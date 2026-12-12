@@ -1,4 +1,4 @@
-import { FileText, ListTodo, PenLine } from "lucide-react";
+import { ListTodo } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -71,17 +71,9 @@ export function DayPanel({
   );
   const empty = dayTasks.length === 0 && dayMeetings.length === 0;
 
-  function create(type: "task" | "meeting" | "note") {
+  function createTask() {
     onClose();
-    if (type === "task") {
-      openCapture({ type: "task", dueOn: day, projectId: projectId ?? null });
-      return;
-    }
-    if (type === "meeting") {
-      openCapture({ type: "meeting", projectId: projectId ?? null });
-      return;
-    }
-    openCapture({ type: "note", projectId: projectId ?? null });
+    openCapture({ type: "task", dueOn: day, projectId: projectId ?? null });
   }
 
   async function setStatus(item: Item, status: ItemStatus) {
@@ -116,26 +108,10 @@ export function DayPanel({
             <button
               type="button"
               className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 text-[13px] text-fg-secondary hover:bg-interactive hover:text-fg"
-              onClick={() => create("task")}
+              onClick={createTask}
             >
               <ListTodo size={14} className="opacity-70" />
               {t("home.task")}
-            </button>
-            <button
-              type="button"
-              className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 text-[13px] text-fg-secondary hover:bg-interactive hover:text-fg"
-              onClick={() => create("meeting")}
-            >
-              <FileText size={14} className="opacity-70" />
-              {t("home.meeting")}
-            </button>
-            <button
-              type="button"
-              className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 text-[13px] text-fg-secondary hover:bg-interactive hover:text-fg"
-              onClick={() => create("note")}
-            >
-              <PenLine size={14} className="opacity-70" />
-              {t("home.note")}
             </button>
           </div>
 

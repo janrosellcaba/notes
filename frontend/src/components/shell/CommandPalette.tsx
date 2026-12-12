@@ -53,16 +53,7 @@ export function CommandPalette() {
   const rows = useMemo<Row[]>(() => {
     const needle = query.trim().toLowerCase();
     const actions: Array<Extract<Row, { kind: "action" }>> = [
-      { kind: "action", id: "note", label: t("search.newNote"), icon: null, color: null, run: () => openCapture({ type: "note", projectId: null }) },
       { kind: "action", id: "task", label: t("search.newTask"), icon: null, color: null, run: () => openCapture({ type: "task" }) },
-      {
-        kind: "action",
-        id: "meeting",
-        label: t("search.newMeeting"),
-        icon: null,
-        color: null,
-        run: () => openCapture({ type: "meeting", projectId: null }),
-      },
       {
         kind: "action",
         id: "calendar",

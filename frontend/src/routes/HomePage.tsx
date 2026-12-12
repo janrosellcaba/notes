@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { FileText, ListTodo, PenLine } from "lucide-react";
+import { ListTodo } from "lucide-react";
 
 import { DayPanel } from "../components/home/DayPanel";
 import { MonthCalendar } from "../components/home/MonthCalendar";
@@ -68,26 +68,10 @@ export function HomePage() {
           <button
             type="button"
             className="flex min-h-10 items-center gap-2 rounded-md px-2.5 text-left text-[13px] text-fg-secondary hover:bg-interactive hover:text-fg"
-            onClick={() => openCapture({ type: "note", projectId: null })}
-          >
-            <PenLine size={15} className="opacity-70" />
-            {t("home.note")}
-          </button>
-          <button
-            type="button"
-            className="flex min-h-10 items-center gap-2 rounded-md px-2.5 text-left text-[13px] text-fg-secondary hover:bg-interactive hover:text-fg"
             onClick={() => openCapture({ type: "task" })}
           >
             <ListTodo size={15} className="opacity-70" />
             {t("home.task")}
-          </button>
-          <button
-            type="button"
-            className="flex min-h-10 items-center gap-2 rounded-md px-2.5 text-left text-[13px] text-fg-secondary hover:bg-interactive hover:text-fg"
-            onClick={() => openCapture({ type: "meeting", projectId: null })}
-          >
-            <FileText size={15} className="opacity-70" />
-            {t("home.meeting")}
           </button>
         </div>
       </section>
