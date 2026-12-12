@@ -55,6 +55,7 @@ i.position, i.pinned, i.transcript_raw, i.ai_summary, i.ai_action_items,
 i.calendar_event_id, i.calendar_provider, i.external_url, i.source_item_id,
 i.source_selection, i.archived_at, i.deleted_at, i.daily_on, i.recurrence,
 i.recurrence_weekday, i.recurrence_monthday, i.parent_id, i.starts_on, i.assignee,
+i.scheduled_at, i.duration_min,
 i.created_at, i.updated_at,
 p.id AS proj_id, p.name AS proj_name, p.color AS proj_color,
 c.id AS ctx_id, c.slug AS ctx_slug, c.name AS ctx_name, c.color AS ctx_color, c.icon AS ctx_icon,
@@ -147,6 +148,8 @@ def to_item(row: Any) -> Item:
         parent_id=row["parent_id"],
         starts_on=row["starts_on"],
         assignee=row["assignee"],
+        scheduled_at=row["scheduled_at"],
+        duration_min=row["duration_min"],
         subtask_total=int(row["subtask_total"] or 0),
         subtask_done=int(row["subtask_done"] or 0),
         created_at=row["created_at"],
@@ -339,7 +342,7 @@ async def list_stale_tasks(
 
 
 ReviewAction = str  # "keep" | "done" | "someday" | "schedule" | "delete"
-_UNDO_FIELDS = ("status", "due_on", "completed_at", "updated_at", "reviewed_at", "deleted_at")
+_UNDO_FIELDS = ("status", "due_on", "completed_at", "updated_at", "reviewed_at", "deleted_at", "scheduled_at")
 
 
 async def review_task(
@@ -372,7 +375,7 @@ async def review_task(
     elif action == "someday":
         sets = {"status": "backlog", "completed_at": None, "updated_at": now}
     elif action == "schedule":
-        sets = {"due_on": due_on, "updated_at": now}
+        sets = {"due_on": due_on, "scheduled_at": None, "updated_at": now}
     elif action == "delete":
         sets = {"deleted_at": now, "updated_at": now}
     else:
@@ -741,6 +744,7 @@ async def update_item(db: Database, user_id: str, item_id: str, changes: dict[st
         sets["recurrence"] = recurrence
         sets["recurrence_weekday"] = weekday
         sets["recurrence_monthday"] = monthday
+    _schedule_changes(current, changes, sets)
     if "transcript_raw" in changes:
         transcript = _blank(changes["transcript_raw"])
         if current.type != "meeting":
@@ -761,6 +765,45 @@ async def update_item(db: Database, user_id: str, item_id: str, changes: dict[st
     if became_done:
         await _spawn_next(db, user_id, updated)
     return updated
+
+
+_SCHEDULE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$")
+DEFAULT_BLOCK_MIN = 60
+
+
+def _schedule_changes(current: Item, changes: dict[str, Any], sets: dict[str, Any]) -> None:
+    """Time blocks: ``scheduled_at`` is local wall time (YYYY-MM-DDTHH:MM) and always on ``due_on``.
+
+    Moving the due date moves the block with it; clearing the date clears the block.
+    """
+    if "scheduled_at" in changes or "duration_min" in changes:
+        if current.type != "task":
+            field_error("scheduled_at", "Only tasks can be scheduled")
+    if "scheduled_at" in changes:
+        scheduled = changes["scheduled_at"]
+        if scheduled is None:
+            sets["scheduled_at"] = None
+            sets["duration_min"] = None
+            return
+        if not _SCHEDULE_RE.match(scheduled):
+            field_error("scheduled_at", "scheduled_at must be YYYY-MM-DDTHH:MM")
+        try:
+            datetime.strptime(scheduled, "%Y-%m-%dT%H:%M")
+        except ValueError:
+            field_error("scheduled_at", "scheduled_at is not a real time")
+        sets["scheduled_at"] = scheduled
+        sets["due_on"] = scheduled[:10]
+        duration = changes.get("duration_min") or current.duration_min or DEFAULT_BLOCK_MIN
+        sets["duration_min"] = duration
+        return
+    if "duration_min" in changes and current.scheduled_at is not None:
+        sets["duration_min"] = changes["duration_min"] or DEFAULT_BLOCK_MIN
+    if current.scheduled_at is not None and "due_on" in sets:
+        if sets["due_on"] is None:
+            sets["scheduled_at"] = None
+            sets["duration_min"] = None
+        else:
+            sets["scheduled_at"] = f"{sets['due_on']}T{current.scheduled_at[11:16]}"
 
 
 def _next_due(item: Item) -> str:

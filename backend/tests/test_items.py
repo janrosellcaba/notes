@@ -277,3 +277,20 @@ async def test_task_status_cancelled_round_trips(authed: tuple[object, AsyncClie
     assert cancelled.json()["status"] == "cancelled"
     blocked = await http.patch(f"/api/items/{task_id}", json={"status": "blocked"})
     assert blocked.status_code == 422, blocked.text
+
+
+async def test_time_block_follows_the_due_date(authed) -> None:
+    _, http = authed
+    task = (await http.post("/api/items", json={"type": "task", "title": "Write report"})).json()
+    blocked = await http.patch(f"/api/items/{task['id']}", json={"scheduled_at": "2026-12-14T10:30"})
+    assert blocked.status_code == 200, blocked.text
+    body = blocked.json()
+    assert (body["scheduled_at"], body["duration_min"], body["due_on"]) == ("2026-12-14T10:30", 60, "2026-12-14")
+    moved = (await http.patch(f"/api/items/{task['id']}", json={"due_on": "2026-12-16", "duration_min": 90})).json()
+    assert (moved["scheduled_at"], moved["duration_min"]) == ("2026-12-16T10:30", 90)
+    cleared = (await http.patch(f"/api/items/{task['id']}", json={"due_on": None})).json()
+    assert cleared["scheduled_at"] is None and cleared["duration_min"] is None
+    bad = await http.patch(f"/api/items/{task['id']}", json={"scheduled_at": "2026-12-14 25:00"})
+    assert bad.status_code == 422
+    note = (await http.post("/api/items", json={"type": "note", "title": "n"})).json()
+    assert (await http.patch(f"/api/items/{note['id']}", json={"scheduled_at": "2026-12-14T10:00"})).status_code == 422

@@ -49,6 +49,8 @@ class Item(BaseModel):
     parent_id: str | None = None
     starts_on: str | None = None
     assignee: str | None = None
+    scheduled_at: str | None = None
+    duration_min: int | None = None
     subtask_total: int = 0
     subtask_done: int = 0
     created_at: str
@@ -95,6 +97,8 @@ class ItemUpdate(BaseModel):
     parent_id: str | None = None
     starts_on: str | None = None
     assignee: str | None = None
+    scheduled_at: str | None = None
+    duration_min: int | None = Field(default=None, ge=5, le=720)
     pinned: bool | None = None
     transcript_raw: str | None = None
     external_url: str | None = None
