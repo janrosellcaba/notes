@@ -71,6 +71,8 @@ export function SettingsPage() {
   const contextId = useUi((state) => state.contextId);
   const setContextId = useUi((state) => state.setContextId);
   const tasksView = useUi((state) => state.tasksView);
+  const calendarView = useUi((state) => state.calendarView);
+  const setCalendarView = useUi((state) => state.setCalendarView);
   const setTasksView = useUi((state) => state.setTasksView);
   const { t, locale, setLocale } = useI18n();
   const theme = useUi((state) => state.theme);
@@ -372,6 +374,22 @@ export function SettingsPage() {
                 options={[
                   { value: "list", label: t("tasks.list") },
                   { value: "board", label: t("tasks.board") },
+                ]}
+              />
+            </div>
+            <div className="mt-4 flex flex-col gap-2 border-b border-border-subtle pb-4 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="text-[13px] text-fg-secondary">{t("settings.calendarView")}</p>
+                <p className="mt-0.5 text-[13px] text-fg-muted">{t("settings.calendarViewDetail")}</p>
+              </div>
+              <SegmentedControl
+                label={t("settings.calendarView")}
+                value={calendarView}
+                onChange={setCalendarView}
+                options={[
+                  { value: "day", label: t("calendar.day") },
+                  { value: "week", label: t("calendar.week") },
+                  { value: "month", label: t("calendar.month") },
                 ]}
               />
             </div>

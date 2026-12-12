@@ -24,6 +24,7 @@ const KEYS = {
   contextId: "notes.contextId",
   sidebarCollapsed: "notes.sidebarCollapsed",
   tasksView: "notes.tasksView",
+  calendarView: "notes.calendarView",
   editorPreview: "notes.editorPreview",
   calendarSlotOpen: "notes.calendarSlotOpen",
   theme: THEME_KEY,
@@ -45,6 +46,13 @@ function write(key: string, value: string): void {
   }
 }
 
+export type CalendarView = "month" | "week" | "day";
+
+function readCalendarView(): CalendarView {
+  const value = read(KEYS.calendarView);
+  return value === "month" || value === "day" ? value : "week";
+}
+
 function readBool(key: string, fallback: boolean): boolean {
   const value = read(key);
   if (value === "true") return true;
@@ -56,6 +64,7 @@ type UiState = {
   contextId: string;
   sidebarCollapsed: boolean;
   tasksView: TasksView;
+  calendarView: CalendarView;
   editorPreview: EditorPreview;
   calendarSlotOpen: boolean;
   theme: Theme;
@@ -70,6 +79,7 @@ type UiState = {
   setContextId: (id: string) => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   setTasksView: (view: TasksView) => void;
+  setCalendarView: (view: CalendarView) => void;
   setEditorPreview: (mode: EditorPreview) => void;
   setCalendarSlotOpen: (open: boolean) => void;
   setTheme: (theme: Theme) => void;
@@ -90,6 +100,7 @@ export const useUi = create<UiState>((set, get) => ({
   contextId: read(KEYS.contextId) || "all",
   sidebarCollapsed: readBool(KEYS.sidebarCollapsed, false),
   tasksView: read(KEYS.tasksView) === "board" ? "board" : "list",
+  calendarView: readCalendarView(),
   editorPreview: read(KEYS.editorPreview) === "preview" ? "preview" : "edit",
   calendarSlotOpen: readBool(KEYS.calendarSlotOpen, true),
   theme: readTheme(),
@@ -108,6 +119,10 @@ export const useUi = create<UiState>((set, get) => ({
   setSidebarCollapsed: (sidebarCollapsed) => {
     write(KEYS.sidebarCollapsed, String(sidebarCollapsed));
     set({ sidebarCollapsed });
+  },
+  setCalendarView: (calendarView) => {
+    write(KEYS.calendarView, calendarView);
+    set({ calendarView });
   },
   setTasksView: (tasksView) => {
     write(KEYS.tasksView, tasksView);

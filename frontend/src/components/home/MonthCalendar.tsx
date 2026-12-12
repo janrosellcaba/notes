@@ -9,9 +9,12 @@ import { listItems, patchItem } from "../../lib/api";
 import { todayISO } from "../../lib/dates";
 import { useI18n } from "../../lib/i18n";
 import { queryKeys } from "../../lib/queryKeys";
-import { useUi } from "../../stores/ui";
-import { useCalendarEvents } from "../../lib/calendar";
+import { useUi, type CalendarView } from "../../stores/ui";
+import { useCalendarEvents, type CalendarEvent } from "../../lib/calendar";
+import { contrastInk } from "../../lib/color";
+import { useDesktop } from "../../lib/useDesktop";
 import { DayPanel } from "./DayPanel";
+import { TimeGrid, type GridTask } from "./TimeGrid";
 
 function iso(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -31,16 +34,41 @@ function weekDays(anchor: Date): Date[] {
   return Array.from({ length: 7 }, (_, index) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + index));
 }
 
+function threeDays(anchor: Date): Date[] {
+  return Array.from({ length: 3 }, (_, index) => new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate() + index));
+}
+
 type CalItem = { id: string; title: string; kind: "task" | "meeting"; due_on?: string | null };
+
+const MONTH_ROOM = 3;
+
+function rangeLabel(view: CalendarView, days: Date[], cursor: Date, language: string): string {
+  if (view === "month") {
+    return new Date(cursor.getFullYear(), cursor.getMonth(), 1).toLocaleDateString(language, { month: "long", year: "numeric" });
+  }
+  const first = days[0]!;
+  const last = days[days.length - 1]!;
+  if (view === "day") {
+    return first.toLocaleDateString(language, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  }
+  const end = last.toLocaleDateString(language, { day: "numeric", month: "short", year: "numeric" });
+  const start =
+    first.getMonth() === last.getMonth()
+      ? String(first.getDate())
+      : first.toLocaleDateString(language, { day: "numeric", month: "short" });
+  return `${start} – ${end}`;
+}
 
 export function MonthCalendar({ projectId, titleQuery = "" }: { projectId?: string; titleQuery?: string }) {
   const { locale, t } = useI18n();
   const queryClient = useQueryClient();
   const pushToast = useUi((state) => state.pushToast);
   const contextId = useUi((state) => state.contextId);
+  const view = useUi((state) => state.calendarView);
+  const desktop = useDesktop();
+  const setView = useUi((state) => state.setCalendarView);
   const [cursor, setCursor] = useState(() => new Date());
   const [selected, setSelected] = useState<string | null>(null);
-  const [view, setView] = useState<"month" | "week">("month");
   const [dragOver, setDragOver] = useState<string | null>(null);
   const year = cursor.getFullYear();
   const month = cursor.getMonth();
@@ -59,14 +87,11 @@ export function MonthCalendar({ projectId, titleQuery = "" }: { projectId?: stri
     queryKey: queryKeys.items({ ...filters, type: "meeting" }),
     queryFn: () => listItems({ ...filters, type: "meeting" }),
   });
+  const q = titleQuery.trim().toLowerCase();
   const byDay = useMemo(() => {
     const map = new Map<string, CalItem[]>();
-    const q = titleQuery.trim().toLowerCase();
-    function matches(title: string) {
-      return !q || title.toLowerCase().includes(q);
-    }
     function add(day: string | null | undefined, item: CalItem) {
-      if (!day || !matches(item.title)) return;
+      if (!day || (q && !item.title.toLowerCase().includes(q))) return;
       const list = map.get(day) ?? [];
       list.push(item);
       map.set(day, list);
@@ -78,14 +103,38 @@ export function MonthCalendar({ projectId, titleQuery = "" }: { projectId?: stri
       add(iso(new Date(item.created_at)), { id: item.id, title: item.title, kind: "meeting" });
     }
     return map;
-  }, [tasks.data, meetings.data, titleQuery]);
-  const days = view === "month" ? monthDays(year, month) : weekDays(cursor);
-  const calendar = useCalendarEvents(iso(days[0]!), iso(days[days.length - 1]!));
-  const today = todayISO();
-  const label =
+  }, [tasks.data, meetings.data, q]);
+  // Seven columns do not fit a phone: there the week view shows three days, like Google's app.
+  const days =
     view === "month"
-      ? new Date(year, month, 1).toLocaleDateString(language, { month: "long", year: "numeric" })
-      : `${iso(days[0]!)} → ${iso(days[6]!)}`;
+      ? monthDays(year, month)
+      : view === "day"
+        ? [cursor]
+        : desktop
+          ? weekDays(cursor)
+          : threeDays(cursor);
+  const dayKeys = days.map(iso);
+  const calendar = useCalendarEvents(dayKeys[0]!, dayKeys[dayKeys.length - 1]!);
+  const eventsByDay = useMemo(() => {
+    if (!q) return calendar.byDay;
+    const filtered = new Map<string, CalendarEvent[]>();
+    for (const [day, events] of calendar.byDay) {
+      filtered.set(day, events.filter((event) => event.title.toLowerCase().includes(q)));
+    }
+    return filtered;
+  }, [calendar.byDay, q]);
+  const tasksByDay = useMemo(() => {
+    const map = new Map<string, GridTask[]>();
+    for (const [day, items] of byDay) {
+      map.set(
+        day,
+        items.filter((item) => item.kind === "task").map((item) => ({ id: item.id, title: item.title, done: false })),
+      );
+    }
+    return map;
+  }, [byDay]);
+  const today = todayISO();
+  const label = rangeLabel(view, days, cursor, language);
   const weekday = new Date(2026, 10, 16);
 
   async function dropOnDay(day: string, itemId: string) {
@@ -101,123 +150,173 @@ export function MonthCalendar({ projectId, titleQuery = "" }: { projectId?: stri
 
   function shift(delta: number) {
     if (view === "month") setCursor(new Date(year, month + delta, 1));
-    else setCursor(new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + delta * 7));
+    else {
+      const step = view === "day" ? 1 : desktop ? 7 : 3;
+      setCursor(new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + delta * step));
+    }
   }
 
   return (
     <>
-      <section className="rounded-[10px] border border-border bg-elevated">
+      <section className="overflow-hidden rounded-[10px] border border-border bg-elevated">
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle px-4 py-3">
-          <h2 className="text-[14px] capitalize">{label}</h2>
-          <div className="flex flex-wrap items-center gap-2">
-            <SegmentedControl
-              label={t("calendar.view")}
-              value={view}
-              onChange={setView}
-              options={[
-                { value: "month", label: t("calendar.month") },
-                { value: "week", label: t("calendar.week") },
-              ]}
-            />
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              className="min-h-8 rounded-[8px] border border-border px-3 text-[13px] hover:bg-interactive"
+              onClick={() => setCursor(new Date())}
+            >
+              {t("task.today")}
+            </button>
             <IconButton label={t("calendar.prev")} onClick={() => shift(-1)}>
               <ChevronLeft size={16} />
             </IconButton>
             <IconButton label={t("calendar.next")} onClick={() => shift(1)}>
               <ChevronRight size={16} />
             </IconButton>
+            <h2 className="text-[15px] font-medium first-letter:uppercase">{label}</h2>
+          </div>
+          <div className="flex items-center gap-3">
+            {calendar.reconnect.length > 0 ? (
+              <Link to="/settings#integrations" className="text-[12px] text-status-blocked hover:underline">
+                {t("calendar.reconnectHint")}
+              </Link>
+            ) : null}
+            <SegmentedControl
+              label={t("calendar.view")}
+              value={view}
+              onChange={setView}
+              options={[
+                { value: "day", label: t("calendar.day") },
+                { value: "week", label: t("calendar.week") },
+                { value: "month", label: t("calendar.month") },
+              ]}
+            />
           </div>
         </header>
-        <div className={`grid grid-cols-7 px-2 py-2 ${view === "week" ? "min-h-[18rem]" : ""}`}>
-          {Array.from({ length: 7 }, (_, index) => (
-            <p key={index} className="px-1 py-1 text-center text-[11px] text-fg-muted">
-              {new Date(weekday.getFullYear(), weekday.getMonth(), weekday.getDate() + index).toLocaleDateString(language, {
-                weekday: "narrow",
-              })}
-            </p>
-          ))}
-          {days.map((day) => {
-            const key = iso(day);
-            const items = byDay.get(key) ?? [];
-            const q = titleQuery.trim().toLowerCase();
-            const events = (calendar.byDay.get(key) ?? []).filter((event) => !q || event.title.toLowerCase().includes(q));
-            const room = view === "week" ? 8 : 2;
-            const shownEvents = events.slice(0, room);
-            const taskRoom = Math.max(0, room - shownEvents.length);
-            const outside = view === "month" && day.getMonth() !== month;
-            return (
-              <div
-                key={key}
-                className={`min-h-16 rounded-[8px] px-1 py-1 ${key === today ? "bg-interactive" : ""} ${
-                  dragOver === key ? "ring-1 ring-border-strong" : ""
-                } ${view === "week" ? "min-h-40" : ""}`}
-                onDragOver={(event) => {
-                  event.preventDefault();
-                  setDragOver(key);
-                }}
-                onDragLeave={() => setDragOver((current) => (current === key ? null : current))}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  const itemId = event.dataTransfer.getData("text/task-id");
-                  if (itemId) void dropOnDay(key, itemId);
-                }}
-              >
-                <button
-                  type="button"
-                  className={`flex w-full items-center gap-1 text-left text-[12px] hover:text-fg ${outside ? "text-fg-muted" : "text-fg-secondary"}`}
-                  aria-label={t("calendar.openDay", { day: key })}
-                  onClick={() => setSelected(key)}
+        {view === "month" ? (
+          <div className="grid grid-cols-7 px-2 py-2">
+            {Array.from({ length: 7 }, (_, index) => (
+              <p key={index} className="px-1 py-1 text-center text-[11px] uppercase text-fg-muted">
+                {new Date(weekday.getFullYear(), weekday.getMonth(), weekday.getDate() + index).toLocaleDateString(language, {
+                  weekday: "short",
+                })}
+              </p>
+            ))}
+            {days.map((day) => {
+              const key = iso(day);
+              const items = byDay.get(key) ?? [];
+              const events = eventsByDay.get(key) ?? [];
+              const outside = day.getMonth() !== month;
+              const shownEvents = events.slice(0, MONTH_ROOM);
+              const taskRoom = Math.max(0, MONTH_ROOM - shownEvents.length);
+              const shownItems = items.slice(0, taskRoom);
+              const hidden = events.length + items.length - shownEvents.length - shownItems.length;
+              return (
+                <div
+                  key={key}
+                  className={`min-h-24 border-t border-border-subtle px-1 py-1 ${dragOver === key ? "bg-interactive" : ""}`}
+                  onDragOver={(event) => {
+                    event.preventDefault();
+                    setDragOver(key);
+                  }}
+                  onDragLeave={() => setDragOver((current) => (current === key ? null : current))}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    const itemId = event.dataTransfer.getData("text/task-id");
+                    if (itemId) void dropOnDay(key, itemId);
+                  }}
                 >
-                  <span>{day.getDate()}</span>
-                  {items.length > 0 ? <span className="h-1.5 w-1.5 rounded-full bg-fg" aria-hidden /> : null}
-                </button>
-                {shownEvents.map((event) => (
-                  <a
-                    key={event.id}
-                    href={event.url ?? undefined}
-                    target="_blank"
-                    rel="noreferrer"
-                    title={`${event.calendar} · ${event.account}`}
-                    className="mt-0.5 flex w-full items-center gap-1 truncate text-left text-[11px] text-fg-secondary hover:underline"
+                  <button
+                    type="button"
+                    className="mb-0.5 flex w-full justify-center"
+                    aria-label={t("calendar.openDay", { day: key })}
+                    onClick={() => setSelected(key)}
                   >
-                    <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: event.color }} aria-hidden />
-                    {event.all_day ? null : (
-                      <span className="shrink-0 font-mono text-fg-muted">
-                        {new Date(event.start).toLocaleTimeString(language, { hour: "2-digit", minute: "2-digit" })}
-                      </span>
-                    )}
-                    <span className="truncate">{event.title || t("common.untitled")}</span>
-                  </a>
-                ))}
-                {items.slice(0, taskRoom).map((item) =>
-                  item.kind === "task" ? (
-                    <button
-                      key={item.id}
-                      type="button"
-                      draggable
-                      className="mt-0.5 block w-full truncate text-left text-[11px] text-fg hover:underline"
-                      onDragStart={(event) => {
-                        event.dataTransfer.setData("text/task-id", item.id);
-                        event.dataTransfer.effectAllowed = "move";
-                      }}
-                      onClick={() => setSelected(key)}
+                    <span
+                      className={`flex h-6 w-6 items-center justify-center rounded-full text-[12px] ${
+                        key === today
+                          ? "bg-status-progress text-white"
+                          : outside
+                            ? "text-fg-muted hover:bg-interactive"
+                            : "text-fg-secondary hover:bg-interactive"
+                      }`}
                     >
-                      {item.title}
-                    </button>
-                  ) : (
-                    <Link key={item.id} to={`/item/${item.id}`} className="mt-0.5 block truncate text-[11px] text-fg hover:underline">
-                      {item.title}
-                    </Link>
-                  ),
-                )}
-                {events.length + items.length > shownEvents.length + Math.min(items.length, taskRoom) ? (
-                  <button type="button" className="text-[11px] text-fg-muted hover:text-fg" onClick={() => setSelected(key)}>
-                    +{events.length + items.length - shownEvents.length - Math.min(items.length, taskRoom)}
+                      {day.getDate()}
+                    </span>
                   </button>
-                ) : null}
-              </div>
-            );
-          })}
-        </div>
+                  {shownEvents.map((event) =>
+                    event.all_day ? (
+                      <a
+                        key={event.id}
+                        href={event.url ?? undefined}
+                        target="_blank"
+                        rel="noreferrer"
+                        title={`${event.title} · ${event.calendar}`}
+                        className="mt-0.5 block truncate rounded-[4px] px-1.5 py-px text-[11px] font-medium hover:brightness-110"
+                        style={{ background: event.color, color: contrastInk(event.color) }}
+                      >
+                        {event.title || t("common.untitled")}
+                      </a>
+                    ) : (
+                      <a
+                        key={event.id}
+                        href={event.url ?? undefined}
+                        target="_blank"
+                        rel="noreferrer"
+                        title={`${event.title} · ${event.calendar}`}
+                        className="mt-0.5 flex items-center gap-1 truncate rounded-[4px] px-1 text-[11px] text-fg-secondary hover:bg-interactive"
+                      >
+                        <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: event.color }} aria-hidden />
+                        <span className="shrink-0 font-mono text-fg-muted">
+                          {new Date(event.start).toLocaleTimeString(language, { hour: "2-digit", minute: "2-digit" })}
+                        </span>
+                        <span className="truncate">{event.title || t("common.untitled")}</span>
+                      </a>
+                    ),
+                  )}
+                  {shownItems.map((item) =>
+                    item.kind === "task" ? (
+                      <button
+                        key={item.id}
+                        type="button"
+                        draggable
+                        className="mt-0.5 flex w-full items-center gap-1 truncate rounded-[4px] px-1 text-left text-[11px] text-fg hover:bg-interactive"
+                        onDragStart={(event) => {
+                          event.dataTransfer.setData("text/task-id", item.id);
+                          event.dataTransfer.effectAllowed = "move";
+                        }}
+                        onClick={() => setSelected(key)}
+                      >
+                        <span className="h-2 w-2 shrink-0 rounded-full border border-fg-muted" aria-hidden />
+                        <span className="truncate">{item.title}</span>
+                      </button>
+                    ) : (
+                      <Link key={item.id} to={`/item/${item.id}`} className="mt-0.5 block truncate px-1 text-[11px] text-fg hover:underline">
+                        {item.title}
+                      </Link>
+                    ),
+                  )}
+                  {hidden > 0 ? (
+                    <button type="button" className="mt-0.5 px-1 text-[11px] text-fg-muted hover:text-fg" onClick={() => setSelected(key)}>
+                      {t("calendar.more", { count: String(hidden) })}
+                    </button>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <TimeGrid
+            days={dayKeys}
+            today={today}
+            eventsByDay={eventsByDay}
+            tasksByDay={tasksByDay}
+            language={language}
+            onOpenDay={setSelected}
+            onDropTask={(day, id) => void dropOnDay(day, id)}
+          />
+        )}
         <p className="border-t border-border-subtle px-4 py-2 text-[12px] text-fg-muted">{t("calendar.dragHint")}</p>
       </section>
       {selected ? <DayPanel day={selected} projectId={projectId} onClose={() => setSelected(null)} /> : null}
