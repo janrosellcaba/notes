@@ -8,8 +8,10 @@ import { useI18n } from "../../lib/i18n";
 import { queryKeys } from "../../lib/queryKeys";
 import { useContexts, useProjectList } from "../../lib/queries";
 import { softDeleteItems } from "../../lib/taskActions";
+import { parseQuickTask } from "../../lib/quickParse";
 import { useUi } from "../../stores/ui";
 import type { Item, ItemPriority, ItemStatus } from "../../types/api";
+import { SmartTitleInput, type SmartTitleHandlers } from "../capture/SmartTitleInput";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { Modal } from "../ui/Modal";
@@ -52,6 +54,15 @@ export function TaskCreateDialog({
   const [pendingSubtasks, setPendingSubtasks] = useState<string[]>([]);
   const [files, setFiles] = useState<File[]>([]);
   const [pending, setPending] = useState(false);
+  const projectList = projects.data?.projects ?? [];
+  const smart: SmartTitleHandlers = {
+    onProject: (id) => {
+      setProjectId(id);
+      setContextId("");
+    },
+    onDue: setDue,
+    onPriority: setPriority,
+  };
 
   // Focus after the triggering shortcut keyup so "t"/"c" never lands in the title.
   useEffect(() => {
@@ -87,16 +98,25 @@ export function TaskCreateDialog({
     setSubtask("");
   }
 
-  async function createOne(nextTitle: string, extras: { body?: string; subtasks?: string[]; files?: File[] } = {}) {
+  async function createOne(
+    nextTitle: string,
+    extras: {
+      body?: string;
+      subtasks?: string[];
+      files?: File[];
+      overrides?: { projectId?: string | null; dueOn?: string | null; priority?: ItemPriority | null };
+    } = {},
+  ) {
+    const chosenProject = extras.overrides?.projectId ?? projectId;
     const created = await createItem({
       type: "task",
       title: nextTitle,
       body_md: extras.body ?? "",
-      project_id: projectId || null,
-      context_id: projectId ? null : contextId || null,
+      project_id: chosenProject || null,
+      context_id: chosenProject ? null : contextId || null,
       status,
-      priority,
-      due_on: due || null,
+      priority: extras.overrides?.priority ?? priority,
+      due_on: (extras.overrides?.dueOn ?? due) || null,
       starts_on: starts || null,
       assignee: assignee.trim() || null,
     });
@@ -117,11 +137,18 @@ export function TaskCreateDialog({
 
   async function submit() {
     if (pending) return;
-    const nextTitle = title.trim();
+    // The last word may still hold a token ("… demà" + Enter).
+    const parsed = parseQuickTask(title, projectList);
+    const nextTitle = parsed.title.trim();
     if (!nextTitle) return;
     setPending(true);
     try {
-      await createOne(nextTitle, { body: body.trim(), subtasks: pendingSubtasks, files });
+      await createOne(nextTitle, {
+        body: body.trim(),
+        subtasks: pendingSubtasks,
+        files,
+        overrides: { projectId: parsed.projectId, dueOn: parsed.dueOn, priority: parsed.priority },
+      });
       await queryClient.invalidateQueries({ queryKey: ["items"] });
       await queryClient.invalidateQueries({ queryKey: ["home"] });
       if (addMore) resetForNext();
@@ -155,14 +182,19 @@ export function TaskCreateDialog({
             {t("tasks.addMore")}
           </label>
         </div>
-        <input
-          ref={titleRef}
-          value={title}
-          aria-label={t("editor.title")}
-          placeholder={t("editor.title")}
-          className="min-h-10 rounded-md border-0 bg-transparent px-0 text-[16px] font-medium outline-none placeholder:text-fg-muted"
-          onChange={(event) => setTitle(event.target.value)}
-        />
+        <div className="flex flex-col gap-1">
+          <SmartTitleInput
+            inputRef={titleRef}
+            value={title}
+            onChange={setTitle}
+            projects={projectList}
+            handlers={smart}
+            ariaLabel={t("editor.title")}
+            placeholder={t("editor.title")}
+            className="min-h-10 w-full rounded-md border-0 bg-transparent px-0 text-[16px] font-medium outline-none placeholder:text-fg-muted"
+          />
+          <p className="text-[12px] text-fg-muted">{t("task.quickHint")}</p>
+        </div>
         <TaskDetails
           due={due}
           starts={starts}
@@ -170,7 +202,7 @@ export function TaskCreateDialog({
           priority={priority}
           projectId={projectId}
           contextId={contextId}
-          projects={projects.data?.projects ?? []}
+          projects={projectList}
           contexts={contexts.data?.contexts ?? []}
           onDue={setDue}
           onStarts={setStarts}
