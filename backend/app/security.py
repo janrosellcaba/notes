@@ -97,9 +97,22 @@ def clear_session_cookie(response: Response, *, secure: bool) -> None:
     )
 
 
+# Swagger UI loads its script and stylesheet from jsDelivr; only /docs gets this policy.
+DOCS_CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; img-src 'self' data: https://fastapi.tiangolo.com; "
+    "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+    "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; connect-src 'self'"
+)
+
+
 def apply_security_headers(response: Response) -> None:
     for name, value in SECURITY_HEADERS.items():
         response.headers[name] = value
+
+
+def apply_docs_security_headers(response: Response) -> None:
+    apply_security_headers(response)
+    response.headers["Content-Security-Policy"] = DOCS_CONTENT_SECURITY_POLICY
 
 
 def origin_is_allowed(method: str, origin: str | None, allowed: list[str]) -> bool:

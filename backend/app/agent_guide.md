@@ -1,0 +1,87 @@
+# Notes API — guide for agents
+
+Personal task and notes app. Base URL: the origin serving this file (e.g. `https://notes.janrosell.com`).
+Full machine-readable schema: `GET /openapi.json`. Interactive docs for humans: `/docs`.
+
+## Auth
+
+Send the API token on every request:
+
+```
+Authorization: Bearer <API_TOKEN>
+```
+
+The token acts as the owner account. `401` means a missing or wrong token.
+Do not send an `Origin` header from scripts: writes with a foreign `Origin` are refused (`403 bad_origin`).
+
+## Data model
+
+- **Context** — top-level area (a client or "personal"). `GET /api/contexts`.
+- **Project** — belongs to one context. `GET /api/projects` returns `{ "projects": [...] }`.
+- **Item** — one table for `task`, `note` and `meeting`. An item without `project_id` lives in the **Inbox**.
+
+Task fields that matter:
+
+| Field | Values |
+| --- | --- |
+| `status` | `backlog`, `todo` (default), `in_progress`, `done`, `cancelled` |
+| `priority` | `none` (default), `low`, `medium`, `high`, `urgent` |
+| `due_on` | calendar date `YYYY-MM-DD` (no time) |
+| `project_id` | project id, or `null` for Inbox |
+| `parent_id` | parent task id, to make a subtask |
+| `body_md` | Markdown description |
+
+Timestamps (`created_at`, `updated_at`, `completed_at`) are UTC ISO-8601 strings.
+
+## Common recipes
+
+Find a project id by name (match on `name`, case-insensitive):
+
+```
+GET /api/projects
+```
+
+Create a task (add `Idempotency-Key: <uuid>` to make retries safe):
+
+```
+POST /api/items
+{ "type": "task", "title": "Send the offer", "project_id": "<id or null>", "due_on": "2026-12-15", "priority": "high" }
+```
+
+List open tasks (done and cancelled are excluded unless `include_done=true`):
+
+```
+GET /api/items?type=task&project_id=<id>&limit=200
+GET /api/items?type=task&due=overdue&today=2026-12-12
+```
+
+`due` is one of `overdue`, `today`, `upcoming`, `none`; pass `today` as the user's local date.
+Results are paginated: when `next_cursor` is not null, repeat the call with `cursor=<next_cursor>`.
+
+Complete, reschedule or move a task (send only the fields that change):
+
+```
+PATCH /api/items/{id}
+{ "status": "done" }
+{ "due_on": "2026-12-20" }
+{ "project_id": "<id>" }
+```
+
+Full-text search across titles, bodies and transcripts:
+
+```
+GET /api/search?q=offer&limit=20
+```
+
+Delete moves an item to the trash (restorable for a while):
+
+```
+DELETE /api/items/{id}
+POST /api/items/{id}/restore
+```
+
+## Rules of thumb
+
+- Read before you write: list projects first, never invent ids.
+- Prefer `PATCH` with the smallest body; unknown fields are rejected with `422`.
+- Errors are JSON: `{ "detail": "...", "code": "..." }`.

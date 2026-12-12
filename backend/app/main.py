@@ -15,11 +15,17 @@ from starlette.types import Scope
 from app.config import Settings, validate_startup
 from app.db import Database
 from app.errors import register_exception_handlers
-from app.routers import auth, backup, contexts, health, home, integrations, items, projects, search
+from app.routers import auth, backup, contexts, docs, health, home, integrations, items, projects, search
 from app.routers import settings as settings_router
 from app.routers.auth import ensure_admin_user
 from app.services.items import purge_expired_trash
-from app.security import LoginRateLimiter, apply_security_headers, origin_is_allowed, resolve_password_hash
+from app.security import (
+    LoginRateLimiter,
+    apply_docs_security_headers,
+    apply_security_headers,
+    origin_is_allowed,
+    resolve_password_hash,
+)
 
 STATIC_DIR = Path("/app/static")
 NO_CACHE_NAMES = frozenset({"sw.js", "registerSW.js", "manifest.webmanifest", "index.html"})
@@ -82,19 +88,50 @@ async def security_middleware(request: Request, call_next):
             content={"detail": "Origin is not allowed", "code": "bad_origin"},
         )
     response.headers["X-Request-ID"] = request.state.request_id
-    apply_security_headers(response)
+    if request.url.path == "/docs":
+        apply_docs_security_headers(response)
+    else:
+        apply_security_headers(response)
     return response
+
+
+API_DESCRIPTION = (
+    "Personal tasks and notes. Authenticate with `Authorization: Bearer <API_TOKEN>`. "
+    "A short Markdown guide with recipes lives at `/api/docs` (also `/llms.txt`)."
+)
+
+
+def _install_openapi(app: FastAPI) -> None:
+    """Advertise Bearer auth so clients and Swagger UI know how to call the API."""
+    default_openapi = app.openapi
+
+    def openapi() -> dict:
+        if app.openapi_schema is not None:
+            return app.openapi_schema
+        schema = default_openapi()
+        schema.setdefault("components", {}).setdefault("securitySchemes", {})["bearerAuth"] = {
+            "type": "http",
+            "scheme": "bearer",
+            "description": "The API_TOKEN configured on the server.",
+        }
+        schema["security"] = [{"bearerAuth": []}]
+        app.openapi_schema = schema
+        return schema
+
+    app.openapi = openapi  # type: ignore[method-assign]
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     resolved = settings if settings is not None else Settings()
     validate_startup(resolved)
-    app = FastAPI(title="Notes", lifespan=lifespan)
+    app = FastAPI(title="Notes", description=API_DESCRIPTION, redoc_url=None, lifespan=lifespan)
+    _install_openapi(app)
     app.state.settings = resolved
     app.state.rate_limiter = LoginRateLimiter()
     register_exception_handlers(app)
     app.middleware("http")(security_middleware)
     app.include_router(health.router)
+    app.include_router(docs.router)
     app.include_router(auth.router)
     app.include_router(contexts.router)
     app.include_router(projects.router)
