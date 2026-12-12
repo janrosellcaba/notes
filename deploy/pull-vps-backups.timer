@@ -1,0 +1,11 @@
+[Unit]
+Description=Pull VPS backups three times a day
+
+[Timer]
+OnCalendar=*-*-* 09,14,20:00
+# Run at the next boot if the laptop was off at the scheduled time.
+Persistent=true
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target
