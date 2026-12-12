@@ -5,9 +5,10 @@ import { filedContext } from "../../lib/capture";
 import { useI18n } from "../../lib/i18n";
 import { insertTodayTask, invalidateItemViews, mapItem, projectRefFromCache } from "../../lib/cache";
 import { cn } from "../../lib/cn";
-import { todayISO, tomorrowISO } from "../../lib/dates";
+import { formatShortDate, todayISO, tomorrowISO } from "../../lib/dates";
 import { FIELD } from "../../lib/field";
 import { useProjectList } from "../../lib/queries";
+import { hashQueryAt, normalizeName, parseQuickTask } from "../../lib/quickParse";
 import { useUi } from "../../stores/ui";
 import type { Item, ItemPriority } from "../../types/api";
 import { Button } from "../ui/Button";
@@ -39,19 +40,52 @@ export function QuickTaskBar({
   const projects = useProjectList("all");
   const inputRef = useRef<HTMLInputElement>(null);
   const [title, setTitle] = useState("");
-  const [due, setDue] = useState<string | null>(dueOn);
-  const [projectId, setProjectId] = useState<string | null>(initialProjectId);
-  const [priority, setPriority] = useState<ItemPriority>("none");
+  const [pickedDue, setDue] = useState<string | null>(dueOn);
+  const [pickedProjectId, setProjectId] = useState<string | null>(initialProjectId);
+  const [pickedPriority, setPriority] = useState<ItemPriority>("none");
   const [projectOpen, setProjectOpen] = useState(false);
   const [priorityOpen, setPriorityOpen] = useState(false);
+  const [caret, setCaret] = useState(0);
+  const [suggestIndex, setSuggestIndex] = useState(0);
   const today = todayISO();
   const tomorrow = tomorrowISO();
 
-  const project = projects.data?.projects.find((entry) => entry.id === projectId);
+  // Inline syntax (#project, !, demà, dl, 15/12) wins over the chips.
+  const projectList = projects.data?.projects ?? [];
+  const parsed = parseQuickTask(title, projectList, today);
+  const projectId = parsed.projectId ?? pickedProjectId;
+  const due = parsed.dueOn ?? pickedDue;
+  const priority = parsed.priority ?? pickedPriority;
+
+  const hash = hashQueryAt(title, caret);
+  const suggestions =
+    hash === null
+      ? []
+      : projectList
+          .filter((entry) => normalizeName(entry.name).includes(normalizeName(hash.query)))
+          .slice(0, 6);
+
+  const project = projectList.find((entry) => entry.id === projectId);
   const priorityLabel = t(`task.${priority}` as "task.none");
 
+  function pickSuggestion(name: string) {
+    if (hash === null) return;
+    const before = title.slice(0, hash.start);
+    const after = title.slice(caret).replace(/^\S*/, "");
+    const token = `#${normalizeName(name)} `;
+    const next = `${before}${token}${after.trimStart()}`;
+    setTitle(next);
+    const position = before.length + token.length;
+    setCaret(position);
+    setSuggestIndex(0);
+    requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      inputRef.current?.setSelectionRange(position, position);
+    });
+  }
+
   async function submit() {
-    const nextTitle = title.trim();
+    const nextTitle = parsed.title.trim();
     if (!nextTitle) return;
     const temp: Item = {
       id: `tmp_${crypto.randomUUID()}`,
@@ -89,6 +123,7 @@ export function QuickTaskBar({
       updated_at: new Date().toISOString(),
     };
     insertTodayTask(queryClient, temp, today);
+    const typed = title;
     setTitle("");
     inputRef.current?.focus();
     try {
@@ -109,7 +144,7 @@ export function QuickTaskBar({
       onClose();
     } catch (error) {
       mapItem(queryClient, temp.id, () => null);
-      setTitle(nextTitle);
+      setTitle(typed);
       const message = errorMessage(error);
       if (message) pushToast(message);
       inputRef.current?.focus();
@@ -125,15 +160,68 @@ export function QuickTaskBar({
           void submit();
         }}
       >
-        <input
-          ref={inputRef}
-          autoFocus
-          value={title}
-          aria-label={t("task.add")}
-          placeholder={t("task.add")}
-          className={FIELD}
-          onChange={(event) => setTitle(event.target.value)}
-        />
+        <div className="relative">
+          <input
+            ref={inputRef}
+            autoFocus
+            value={title}
+            aria-label={t("task.add")}
+            placeholder={t("task.add")}
+            className={FIELD}
+            autoComplete="off"
+            role="combobox"
+            aria-expanded={suggestions.length > 0}
+            aria-controls="quick-task-projects"
+            onChange={(event) => {
+              setTitle(event.target.value);
+              setCaret(event.target.selectionStart ?? event.target.value.length);
+              setSuggestIndex(0);
+            }}
+            onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
+            onKeyDown={(event) => {
+              if (suggestions.length === 0) return;
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                const step = event.key === "ArrowDown" ? 1 : -1;
+                setSuggestIndex((index) => (index + step + suggestions.length) % suggestions.length);
+              } else if (event.key === "Enter" || event.key === "Tab") {
+                event.preventDefault();
+                const entry = suggestions[suggestIndex] ?? suggestions[0];
+                if (entry) pickSuggestion(entry.name);
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                event.nativeEvent.stopImmediatePropagation();
+                setCaret(-1);
+              }
+            }}
+          />
+          {suggestions.length > 0 ? (
+            <ul
+              id="quick-task-projects"
+              role="listbox"
+              className="absolute left-0 right-0 top-full z-10 mt-1 max-h-56 overflow-y-auto rounded-[8px] border border-border bg-canvas p-1 shadow-lg"
+            >
+              {suggestions.map((entry, index) => (
+                <li key={entry.id} role="option" aria-selected={index === suggestIndex}>
+                  <button
+                    type="button"
+                    className={cn(
+                      "flex min-h-8 w-full items-center gap-2 rounded-[6px] px-3 text-left text-[13px] hover:bg-interactive",
+                      index === suggestIndex && "bg-interactive",
+                    )}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => pickSuggestion(entry.name)}
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full" style={{ background: entry.color }} />
+                    {entry.name}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+        <p className="text-[12px] text-fg-muted">{t("task.quickHint")}</p>
         <div className="flex flex-wrap gap-2">
           <button type="button" className={chipClass(due === today)} onClick={() => setDue((value) => (value === today ? null : today))}>
             {t("task.today")}
@@ -145,6 +233,11 @@ export function QuickTaskBar({
           >
             {t("task.tomorrow")}
           </button>
+          {due !== null && due !== today && due !== tomorrow ? (
+            <button type="button" className={chipClass(true)} onClick={() => setDue(null)}>
+              {formatShortDate(due)}
+            </button>
+          ) : null}
           <Popover
             open={projectOpen}
             onClose={() => setProjectOpen(false)}
@@ -225,7 +318,7 @@ export function QuickTaskBar({
             </ul>
           </Popover>
         </div>
-        <Button type="submit" variant="go" disabled={title.trim().length === 0}>
+        <Button type="submit" variant="go" disabled={parsed.title.trim().length === 0}>
           {t("tasks.create")}
         </Button>
       </form>

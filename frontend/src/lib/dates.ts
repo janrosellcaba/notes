@@ -17,6 +17,13 @@ export function addDays(iso: string, days: number): string {
   return todayISO(date);
 }
 
+/** 2026-12-14 → "14/12", with the year only when it is not the current one. */
+export function formatShortDate(iso: string, now = new Date()): string {
+  const [year, month, day] = iso.split("-");
+  const short = `${Number(day)}/${Number(month)}`;
+  return Number(year) === now.getFullYear() ? short : `${short}/${year}`;
+}
+
 export function tomorrowISO(now = new Date()): string {
   return addDays(todayISO(now), 1);
 }
