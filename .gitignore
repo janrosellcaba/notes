@@ -1,1 +1,18 @@
 .env
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+
+# Frontend
+node_modules/
+frontend/dist/
+frontend/dev-dist/
+
+# Local data
+*.db
+*.db-*
+.DS_Store
