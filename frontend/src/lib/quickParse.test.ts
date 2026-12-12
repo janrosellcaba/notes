@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { hashQueryAt, parseQuickTask } from "./quickParse";
+import { hashQueryAt, parseQuickTask, projectInText } from "./quickParse";
 
 const PROJECTS = [
   { id: "coco", name: "cocohomes" },
@@ -45,5 +45,22 @@ describe("hashQueryAt", () => {
   it("finds the #partial under the caret", () => {
     expect(hashQueryAt("fer #coc", 8)).toEqual({ start: 4, query: "coc" });
     expect(hashQueryAt("a#b", 3)).toBeNull();
+  });
+});
+
+describe("projectInText", () => {
+  const projects = [
+    { id: "p1", name: "Metalogràfica" },
+    { id: "p2", name: "Dot intern" },
+    { id: "p3", name: "Dotze" },
+    { id: "p4", name: "AB" },
+  ];
+  it("finds the client named in a meeting title", () => {
+    expect(projectInText("Seguiment METALOGRAFICA setmanal", projects)?.id).toBe("p1");
+    expect(projectInText("Reunió Dotze", projects)?.id).toBe("p3");
+  });
+  it("ignores very short names and unrelated titles", () => {
+    expect(projectInText("AB testing", projects)).toBeNull();
+    expect(projectInText("Dinar", projects)).toBeNull();
   });
 });

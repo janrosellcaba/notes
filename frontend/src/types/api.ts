@@ -73,6 +73,9 @@ export type Item = {
   parent_id: string | null;
   starts_on: string | null;
   assignee: string | null;
+  /** Local wall time YYYY-MM-DDTHH:MM of a time block; always on due_on. */
+  scheduled_at?: string | null;
+  duration_min?: number | null;
   subtask_total: number;
   subtask_done: number;
   created_at: string;
@@ -124,6 +127,8 @@ export type ItemPatch = {
   pinned?: boolean;
   transcript_raw?: string | null;
   external_url?: string | null;
+  scheduled_at?: string | null;
+  duration_min?: number | null;
   recurrence?: "weekly" | "monthly" | null;
   recurrence_weekday?: number | null;
   recurrence_monthday?: number | null;

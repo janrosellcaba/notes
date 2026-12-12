@@ -104,6 +104,20 @@ POST /api/items/{id}/review/undo
 
 Ask the user before deciding for them.
 
+Block time for a task (local wall time; the due date follows it, default 60 minutes).
+`"scheduled_at": null` removes the block:
+
+```
+PATCH /api/items/{id}
+{ "scheduled_at": "2026-12-14T10:30", "duration_min": 90 }
+```
+
+Weekly summary — tasks completed in a range plus open tasks per project id:
+
+```
+GET /api/summary?start=2026-12-07T00:00:00%2B01:00&end=2026-12-14T00:00:00%2B01:00
+```
+
 Delete moves an item to the trash (restorable for a while):
 
 ```

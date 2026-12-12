@@ -294,3 +294,21 @@ async def test_time_block_follows_the_due_date(authed) -> None:
     assert bad.status_code == 422
     note = (await http.post("/api/items", json={"type": "note", "title": "n"})).json()
     assert (await http.patch(f"/api/items/{note['id']}", json={"scheduled_at": "2026-12-14T10:00"})).status_code == 422
+
+
+async def test_weekly_summary(authed) -> None:
+    _, http = authed
+    project = (await http.post("/api/projects", json={"name": "Atlas", "context_id": "ctx_job1"})).json()
+    done = (await http.post("/api/items", json={"type": "task", "title": "Shipped", "project_id": project["id"]})).json()
+    await http.post("/api/items", json={"type": "task", "title": "Still open", "project_id": project["id"]})
+    await http.patch(f"/api/items/{done['id']}", json={"status": "done"})
+    wide = {"start": "2020-01-01T00:00:00+01:00", "end": "2020-02-01T00:00:00+01:00"}
+    assert (await http.get("/api/summary", params=wide)).json()["completed"] == []
+    from datetime import UTC, datetime, timedelta
+
+    now = datetime.now(UTC)
+    window = {"start": (now - timedelta(days=1)).isoformat(), "end": (now + timedelta(days=1)).isoformat()}
+    body = (await http.get("/api/summary", params=window)).json()
+    assert [item["title"] for item in body["completed"]] == ["Shipped"]
+    assert body["open_by_project"] == {project["id"]: 1}
+    assert (await http.get("/api/summary", params={"start": "2020-01-01", "end": "2021-01-01"})).status_code == 422

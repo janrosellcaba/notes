@@ -88,6 +88,14 @@ export function CommandPalette() {
       },
       {
         kind: "action",
+        id: "summary",
+        label: t("nav.summary"),
+        icon: null,
+        color: null,
+        run: () => void navigate("/summary"),
+      },
+      {
+        kind: "action",
         id: "trash",
         label: t("search.openTrash"),
         icon: null,

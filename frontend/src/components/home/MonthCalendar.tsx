@@ -6,6 +6,9 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { IconButton } from "../ui/IconButton";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { listItems, patchItem } from "../../lib/api";
+import { mapItem, restoreLists, snapshotLists } from "../../lib/cache";
+import { formatMinutes } from "../../lib/timeGrid";
+import type { Item, ItemPatch } from "../../types/api";
 import { todayISO } from "../../lib/dates";
 import { useI18n } from "../../lib/i18n";
 import { queryKeys } from "../../lib/queryKeys";
@@ -13,6 +16,7 @@ import { useUi, type CalendarView } from "../../stores/ui";
 import { useCalendarEvents, type CalendarEvent } from "../../lib/calendar";
 import { contrastInk } from "../../lib/color";
 import { useDesktop } from "../../lib/useDesktop";
+import { useEventDetails } from "../../stores/eventDetails";
 import { DayPanel } from "./DayPanel";
 import { TimeGrid, type GridTask } from "./TimeGrid";
 
@@ -38,7 +42,15 @@ function threeDays(anchor: Date): Date[] {
   return Array.from({ length: 3 }, (_, index) => new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate() + index));
 }
 
-type CalItem = { id: string; title: string; kind: "task" | "meeting"; due_on?: string | null };
+type CalItem = {
+  id: string;
+  title: string;
+  kind: "task" | "meeting";
+  due_on?: string | null;
+  scheduledAt?: string | null;
+  durationMin?: number | null;
+  color?: string | null;
+};
 
 const MONTH_ROOM = 3;
 
@@ -67,6 +79,7 @@ export function MonthCalendar({ projectId, titleQuery = "" }: { projectId?: stri
   const view = useUi((state) => state.calendarView);
   const desktop = useDesktop();
   const setView = useUi((state) => state.setCalendarView);
+  const openEvent = useEventDetails((state) => state.open);
   const [cursor, setCursor] = useState(() => new Date());
   const [selected, setSelected] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<string | null>(null);
@@ -97,7 +110,15 @@ export function MonthCalendar({ projectId, titleQuery = "" }: { projectId?: stri
       map.set(day, list);
     }
     for (const item of tasks.data?.items ?? []) {
-      add(item.due_on, { id: item.id, title: item.title, kind: "task", due_on: item.due_on });
+      add(item.due_on, {
+        id: item.id,
+        title: item.title,
+        kind: "task",
+        due_on: item.due_on,
+        scheduledAt: item.scheduled_at ?? null,
+        durationMin: item.duration_min ?? null,
+        color: item.project?.color ?? null,
+      });
     }
     for (const item of meetings.data?.items ?? []) {
       add(iso(new Date(item.created_at)), { id: item.id, title: item.title, kind: "meeting" });
@@ -128,7 +149,16 @@ export function MonthCalendar({ projectId, titleQuery = "" }: { projectId?: stri
     for (const [day, items] of byDay) {
       map.set(
         day,
-        items.filter((item) => item.kind === "task").map((item) => ({ id: item.id, title: item.title, done: false })),
+        items
+          .filter((item) => item.kind === "task")
+          .map((item) => ({
+            id: item.id,
+            title: item.title,
+            done: false,
+            scheduledAt: item.scheduledAt,
+            durationMin: item.durationMin,
+            color: item.color,
+          })),
       );
     }
     return map;
@@ -137,15 +167,44 @@ export function MonthCalendar({ projectId, titleQuery = "" }: { projectId?: stri
   const label = rangeLabel(view, days, cursor, language);
   const weekday = new Date(2026, 10, 16);
 
-  async function dropOnDay(day: string, itemId: string) {
-    setDragOver(null);
+  async function savePatch(itemId: string, patch: ItemPatch, preview: (item: Item) => Item) {
+    const lists = snapshotLists(queryClient);
+    mapItem(queryClient, itemId, preview);
     try {
-      await patchItem(itemId, { due_on: day });
+      const saved = await patchItem(itemId, patch);
+      mapItem(queryClient, itemId, () => saved);
+    } catch (error) {
+      restoreLists(queryClient, lists);
+      pushToast(error instanceof Error ? error.message : t("editor.unavailable"));
+    } finally {
       await queryClient.invalidateQueries({ queryKey: ["items"] });
       await queryClient.invalidateQueries({ queryKey: ["home"] });
-    } catch (error) {
-      pushToast(error instanceof Error ? error.message : t("editor.unavailable"));
     }
+  }
+
+  /** Month view keeps any time block (it moves with the day); the week lane removes it. */
+  function dropOnDay(day: string, itemId: string, unschedule = false) {
+    setDragOver(null);
+    void savePatch(itemId, unschedule ? { due_on: day, scheduled_at: null } : { due_on: day }, (item) => ({
+      ...item,
+      due_on: day,
+      scheduled_at: unschedule || !item.scheduled_at ? null : `${day}T${item.scheduled_at.slice(11, 16)}`,
+      duration_min: unschedule ? null : item.duration_min,
+    }));
+  }
+
+  function scheduleTask(day: string, itemId: string, minutes: number) {
+    const at = `${day}T${formatMinutes(minutes)}`;
+    void savePatch(itemId, { scheduled_at: at }, (item) => ({
+      ...item,
+      due_on: day,
+      scheduled_at: at,
+      duration_min: item.duration_min ?? 60,
+    }));
+  }
+
+  function resizeTask(itemId: string, minutes: number) {
+    void savePatch(itemId, { duration_min: minutes }, (item) => ({ ...item, duration_min: minutes }));
   }
 
   function shift(delta: number) {
@@ -224,7 +283,7 @@ export function MonthCalendar({ projectId, titleQuery = "" }: { projectId?: stri
                   onDrop={(event) => {
                     event.preventDefault();
                     const itemId = event.dataTransfer.getData("text/task-id");
-                    if (itemId) void dropOnDay(key, itemId);
+                    if (itemId) dropOnDay(key, itemId);
                   }}
                 >
                   <button
@@ -247,32 +306,30 @@ export function MonthCalendar({ projectId, titleQuery = "" }: { projectId?: stri
                   </button>
                   {shownEvents.map((event) =>
                     event.all_day ? (
-                      <a
+                      <button
                         key={event.id}
-                        href={event.url ?? undefined}
-                        target="_blank"
-                        rel="noreferrer"
+                        type="button"
+                        onClick={() => openEvent(event)}
                         title={`${event.title} · ${event.calendar}`}
-                        className="mt-0.5 block truncate rounded-[4px] px-1.5 py-px text-[11px] font-medium hover:brightness-110"
+                        className="mt-0.5 block w-full truncate rounded-[4px] px-1.5 py-px text-left text-[11px] font-medium hover:brightness-110"
                         style={{ background: event.color, color: contrastInk(event.color) }}
                       >
                         {event.title || t("common.untitled")}
-                      </a>
+                      </button>
                     ) : (
-                      <a
+                      <button
                         key={event.id}
-                        href={event.url ?? undefined}
-                        target="_blank"
-                        rel="noreferrer"
+                        type="button"
+                        onClick={() => openEvent(event)}
                         title={`${event.title} · ${event.calendar}`}
-                        className="mt-0.5 flex items-center gap-1 truncate rounded-[4px] px-1 text-[11px] text-fg-secondary hover:bg-interactive"
+                        className="mt-0.5 flex w-full items-center gap-1 truncate rounded-[4px] px-1 text-left text-[11px] text-fg-secondary hover:bg-interactive"
                       >
                         <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: event.color }} aria-hidden />
                         <span className="shrink-0 font-mono text-fg-muted">
                           {new Date(event.start).toLocaleTimeString(language, { hour: "2-digit", minute: "2-digit" })}
                         </span>
                         <span className="truncate">{event.title || t("common.untitled")}</span>
-                      </a>
+                      </button>
                     ),
                   )}
                   {shownItems.map((item) =>
@@ -289,6 +346,9 @@ export function MonthCalendar({ projectId, titleQuery = "" }: { projectId?: stri
                         onClick={() => setSelected(key)}
                       >
                         <span className="h-2 w-2 shrink-0 rounded-full border border-fg-muted" aria-hidden />
+                        {item.scheduledAt ? (
+                          <span className="shrink-0 font-mono text-fg-muted">{item.scheduledAt.slice(11, 16)}</span>
+                        ) : null}
                         <span className="truncate">{item.title}</span>
                       </button>
                     ) : (
@@ -314,7 +374,9 @@ export function MonthCalendar({ projectId, titleQuery = "" }: { projectId?: stri
             tasksByDay={tasksByDay}
             language={language}
             onOpenDay={setSelected}
-            onDropTask={(day, id) => void dropOnDay(day, id)}
+            onDropTask={(day, id) => dropOnDay(day, id, true)}
+            onScheduleTask={scheduleTask}
+            onResizeTask={resizeTask}
           />
         )}
         <p className="border-t border-border-subtle px-4 py-2 text-[12px] text-fg-muted">{t("calendar.dragHint")}</p>

@@ -94,6 +94,22 @@ export function matchProject(query: string, projects: QuickProject[]): QuickProj
   return prefix.length === 1 ? (prefix[0] ?? null) : null;
 }
 
+/**
+ * The project whose name appears in free text, such as a meeting title. Names shorter
+ * than three characters are ignored; the longest match wins and a tie means no match.
+ * Mirrors ``project_in_text`` on the server.
+ */
+export function projectInText<T extends QuickProject>(text: string, projects: T[]): T | null {
+  const haystack = normalizeName(text);
+  const found = projects
+    .map((project) => ({ project, key: normalizeName(project.name) }))
+    .filter((entry) => entry.key.length >= 3 && haystack.includes(entry.key))
+    .sort((left, right) => right.key.length - left.key.length);
+  if (found.length === 0) return null;
+  if (found.length > 1 && found[0]!.key.length === found[1]!.key.length) return null;
+  return found[0]!.project;
+}
+
 export function parseQuickTask(text: string, projects: QuickProject[], today = todayISO()): QuickParse {
   const kept: string[] = [];
   const tokens: string[] = [];

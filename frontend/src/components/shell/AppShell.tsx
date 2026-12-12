@@ -13,6 +13,7 @@ import { DayPanel } from "../home/DayPanel";
 import { OfflineBanner } from "../ui/OfflineBanner";
 import { Toasts } from "../ui/Toast";
 import { BottomNav } from "./BottomNav";
+import { EventDetails } from "../home/EventDetails";
 import { CommandPalette } from "./CommandPalette";
 import { Sidebar } from "./Sidebar";
 import { TopBar } from "./TopBar";
@@ -74,6 +75,7 @@ export function AppShell() {
       {editor ? null : <BottomNav />}
       <Toasts />
       <CommandPalette />
+      <EventDetails />
       {capture?.type === "note" ? (
         <QuickNoteSheet projectId={capture.projectId} onClose={closeCapture} />
       ) : null}

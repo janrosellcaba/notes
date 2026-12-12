@@ -11,8 +11,12 @@ import {
 } from "@dnd-kit/core";
 import { CSS } from "@dnd-kit/utilities";
 import { ChevronDown, ChevronRight } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
+import { patchItem } from "../../lib/api";
+import { invalidateItemViews, mapItem, projectRefFromCache, restoreLists, snapshotLists } from "../../lib/cache";
+import { useUi } from "../../stores/ui";
 import { COLLAPSED_BY_DEFAULT, groupTasksByStatus, LIST_STATUS_ORDER } from "../../lib/dates";
 import { useI18n, type MessageKey } from "../../lib/i18n";
 import { isEditableTarget } from "../../lib/shortcuts";
@@ -24,6 +28,7 @@ import { ContextBadge } from "../ui/ContextBadge";
 import { Popover } from "../ui/Popover";
 import { PrioritySelect } from "../ui/PrioritySelect";
 import { StatusSelect } from "../ui/StatusSelect";
+import { DateKeyMenu, ListKeyLegend, ProjectKeyMenu } from "./TaskKeyMenus";
 
 const STATUS_CYCLE: ItemStatus[] = ["backlog", "todo", "in_progress", "done", "cancelled"];
 const PRIORITY_KEYS: Record<string, ItemPriority> = {
@@ -77,6 +82,9 @@ export function TaskList({
   const [selected, setSelected] = useState<string[]>([]);
   const [lastClicked, setLastClicked] = useState<string | null>(null);
   const [focusedId, setFocusedId] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{ kind: "date" | "project"; item: Item } | null>(null);
+  const queryClient = useQueryClient();
+  const pushToast = useUi((state) => state.pushToast);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor),
@@ -94,7 +102,31 @@ export function TaskList({
   }, [flatRoots, focusedId]);
 
   useEffect(() => {
+    if (!focusedId) return;
+    document.querySelector(`[data-task-row="${window.CSS.escape(focusedId)}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [focusedId]);
+
+  async function quickPatch(item: Item, patch: { due_on?: string | null; project_id?: string | null }) {
+    const lists = snapshotLists(queryClient);
+    mapItem(queryClient, item.id, (current) => ({
+      ...current,
+      ...("due_on" in patch ? { due_on: patch.due_on ?? null } : {}),
+      ...("project_id" in patch ? { project: projectRefFromCache(queryClient, patch.project_id ?? null) } : {}),
+    }));
+    try {
+      const saved = await patchItem(item.id, patch);
+      mapItem(queryClient, item.id, () => saved);
+    } catch (error) {
+      restoreLists(queryClient, lists);
+      pushToast(error instanceof Error ? error.message : t("editor.unavailable"));
+    } finally {
+      invalidateItemViews(queryClient, item.id);
+    }
+  }
+
+  useEffect(() => {
     function onKey(event: KeyboardEvent) {
+      if (menu) return;
       if (event.key === "Escape") {
         setSelected([]);
         setFocusedId(null);
@@ -126,6 +158,16 @@ export function TaskList({
         onOpen(current);
         return;
       }
+      if (event.key === "x") {
+        event.preventDefault();
+        onStatus(current, current.status === "done" ? "todo" : "done");
+        return;
+      }
+      if (event.key === "s" || event.key === "p") {
+        event.preventDefault();
+        setMenu({ kind: event.key === "s" ? "date" : "project", item: current });
+        return;
+      }
       if (event.key === "Backspace" || event.key === "Delete") {
         if (!onDelete) return;
         event.preventDefault();
@@ -150,7 +192,7 @@ export function TaskList({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [flatRoots, focusedId, onDelete, onOpen, onPriority, onStatus]);
+  }, [flatRoots, focusedId, menu, onDelete, onOpen, onPriority, onStatus]);
 
   function toggleCollapsed(status: ItemStatus) {
     setCollapsed((current) => ({ ...current, [status]: !current[status] }));
@@ -301,6 +343,27 @@ export function TaskList({
           </DropSection>
         );
       })}
+      {flatRoots.length > 0 ? <ListKeyLegend /> : null}
+      {menu?.kind === "date" ? (
+        <DateKeyMenu
+          item={menu.item}
+          onClose={() => setMenu(null)}
+          onPick={(due) => {
+            setMenu(null);
+            void quickPatch(menu.item, { due_on: due });
+          }}
+        />
+      ) : null}
+      {menu?.kind === "project" ? (
+        <ProjectKeyMenu
+          item={menu.item}
+          onClose={() => setMenu(null)}
+          onPick={(projectId) => {
+            setMenu(null);
+            void quickPatch(menu.item, { project_id: projectId });
+          }}
+        />
+      ) : null}
     </div>
   );
 
@@ -370,6 +433,7 @@ function TaskListRow({
   return (
     <div
       ref={draggable ? drag.setNodeRef : undefined}
+      data-task-row={item.id}
       style={style}
       className={`group flex min-h-9 cursor-grab items-center gap-1.5 rounded-md px-1.5 active:cursor-grabbing ${
         selected || focused ? "bg-interactive ring-1 ring-border-strong" : "hover:bg-interactive"

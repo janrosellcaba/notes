@@ -1,4 +1,4 @@
-export type NavId = "home" | "tasks" | "review" | "notes" | "meetings" | "calendar" | "projects" | "trash";
+export type NavId = "home" | "tasks" | "review" | "summary" | "notes" | "meetings" | "calendar" | "projects" | "trash";
 
 /**
  * Desktop sidebar primary destinations (Trash lives in the footer).
@@ -11,6 +11,7 @@ export const DEFAULT_NAV_ORDER = [
   "review",
   "calendar",
   "projects",
+  "summary",
 ] as const satisfies readonly Exclude<NavId, "trash">[];
 
 /** Primary mobile tabs (More holds the rest). */
@@ -20,5 +21,6 @@ export const MOBILE_MORE: readonly NavId[] = [
   "review",
   "calendar",
   "projects",
+  "summary",
   "trash",
 ] as const;

@@ -1,6 +1,7 @@
 import { NavLink } from "react-router";
 import {
   CalendarDays,
+  ChartNoAxesColumn,
   FileText,
   Folder,
   Home,
@@ -31,6 +32,7 @@ const DESTINATIONS: Record<
   home: { to: "/", label: "nav.home", icon: Home, end: true },
   tasks: { to: "/tasks", label: "nav.tasks", icon: ListTodo, end: false },
   review: { to: "/review", label: "nav.review", icon: ListChecks, end: false },
+  summary: { to: "/summary", label: "nav.summary", icon: ChartNoAxesColumn, end: false },
   notes: { to: "/notes", label: "nav.notes", icon: StickyNote, end: false },
   meetings: { to: "/meetings", label: "nav.meetings", icon: FileText, end: false },
   calendar: { to: "/calendar", label: "nav.calendar", icon: CalendarDays, end: false },

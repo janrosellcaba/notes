@@ -1184,3 +1184,32 @@ async def _next_position_excluding(
     )
     assert row is not None
     return float(row["pos"])
+
+
+async def list_completed(db: Database, user_id: str, *, start: str, end: str) -> list[Item]:
+    """Tasks completed in [start, end), UTC timestamps as stored; newest first."""
+    rows = await db.fetchall(
+        f"""
+        SELECT {_COLUMNS} {_FROM}
+        WHERE i.user_id = ? AND i.type = 'task' AND i.status = 'done' AND i.deleted_at IS NULL
+          AND i.completed_at >= ? AND i.completed_at < ?
+        ORDER BY i.completed_at DESC
+        LIMIT 1000
+        """,
+        (user_id, start, end),
+    )
+    return [to_item(row) for row in rows]
+
+
+async def open_counts(db: Database, user_id: str) -> dict[str, int]:
+    """Open top-level tasks per project id."""
+    rows = await db.fetchall(
+        """
+        SELECT project_id, COUNT(*) AS n FROM items
+        WHERE user_id = ? AND type = 'task' AND deleted_at IS NULL AND archived_at IS NULL
+          AND status IN ('todo', 'in_progress') AND project_id IS NOT NULL
+        GROUP BY project_id
+        """,
+        (user_id,),
+    )
+    return {str(row["project_id"]): int(row["n"]) for row in rows}
