@@ -294,6 +294,43 @@ class Database:
             )
         await self._migrate_blocked_to_cancelled()
         await self._ensure_tenancy()
+        await self._ensure_calendar()
+
+    async def _ensure_calendar(self) -> None:
+        """Connected calendar accounts (OAuth tokens) and the calendars they expose."""
+        conn = self._connection()
+        await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS calendar_accounts (
+              id TEXT PRIMARY KEY,
+              user_id TEXT NOT NULL,
+              provider TEXT NOT NULL,
+              email TEXT NOT NULL,
+              access_token TEXT NOT NULL,
+              refresh_token TEXT NOT NULL,
+              expires_at TEXT NOT NULL,
+              error TEXT,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              CHECK (provider IN ('google')),
+              UNIQUE (user_id, provider, email)
+            )
+            """
+        )
+        await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS calendar_sources (
+              id TEXT PRIMARY KEY,
+              account_id TEXT NOT NULL REFERENCES calendar_accounts(id) ON DELETE CASCADE,
+              remote_id TEXT NOT NULL,
+              name TEXT NOT NULL,
+              color TEXT NOT NULL,
+              active INTEGER NOT NULL DEFAULT 1,
+              CHECK (active IN (0, 1)),
+              UNIQUE (account_id, remote_id)
+            )
+            """
+        )
 
     async def _migrate_blocked_to_cancelled(self) -> None:
         """Rename task status blocked → cancelled, including the CHECK constraint."""

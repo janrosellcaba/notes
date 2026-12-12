@@ -10,6 +10,7 @@ import { todayISO } from "../../lib/dates";
 import { useI18n } from "../../lib/i18n";
 import { queryKeys } from "../../lib/queryKeys";
 import { useUi } from "../../stores/ui";
+import { useCalendarEvents } from "../../lib/calendar";
 import { DayPanel } from "./DayPanel";
 
 function iso(date: Date): string {
@@ -79,6 +80,7 @@ export function MonthCalendar({ projectId, titleQuery = "" }: { projectId?: stri
     return map;
   }, [tasks.data, meetings.data, titleQuery]);
   const days = view === "month" ? monthDays(year, month) : weekDays(cursor);
+  const calendar = useCalendarEvents(iso(days[0]!), iso(days[days.length - 1]!));
   const today = todayISO();
   const label =
     view === "month"
@@ -136,6 +138,11 @@ export function MonthCalendar({ projectId, titleQuery = "" }: { projectId?: stri
           {days.map((day) => {
             const key = iso(day);
             const items = byDay.get(key) ?? [];
+            const q = titleQuery.trim().toLowerCase();
+            const events = (calendar.byDay.get(key) ?? []).filter((event) => !q || event.title.toLowerCase().includes(q));
+            const room = view === "week" ? 8 : 2;
+            const shownEvents = events.slice(0, room);
+            const taskRoom = Math.max(0, room - shownEvents.length);
             const outside = view === "month" && day.getMonth() !== month;
             return (
               <div
@@ -163,7 +170,25 @@ export function MonthCalendar({ projectId, titleQuery = "" }: { projectId?: stri
                   <span>{day.getDate()}</span>
                   {items.length > 0 ? <span className="h-1.5 w-1.5 rounded-full bg-fg" aria-hidden /> : null}
                 </button>
-                {items.slice(0, view === "week" ? 8 : 2).map((item) =>
+                {shownEvents.map((event) => (
+                  <a
+                    key={event.id}
+                    href={event.url ?? undefined}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={`${event.calendar} · ${event.account}`}
+                    className="mt-0.5 flex w-full items-center gap-1 truncate text-left text-[11px] text-fg-secondary hover:underline"
+                  >
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: event.color }} aria-hidden />
+                    {event.all_day ? null : (
+                      <span className="shrink-0 font-mono text-fg-muted">
+                        {new Date(event.start).toLocaleTimeString(language, { hour: "2-digit", minute: "2-digit" })}
+                      </span>
+                    )}
+                    <span className="truncate">{event.title || t("common.untitled")}</span>
+                  </a>
+                ))}
+                {items.slice(0, taskRoom).map((item) =>
                   item.kind === "task" ? (
                     <button
                       key={item.id}
@@ -184,8 +209,10 @@ export function MonthCalendar({ projectId, titleQuery = "" }: { projectId?: stri
                     </Link>
                   ),
                 )}
-                {items.length > (view === "week" ? 8 : 2) ? (
-                  <p className="text-[11px] text-fg-muted">+{items.length - (view === "week" ? 8 : 2)}</p>
+                {events.length + items.length > shownEvents.length + Math.min(items.length, taskRoom) ? (
+                  <button type="button" className="text-[11px] text-fg-muted hover:text-fg" onClick={() => setSelected(key)}>
+                    +{events.length + items.length - shownEvents.length - Math.min(items.length, taskRoom)}
+                  </button>
                 ) : null}
               </div>
             );

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ListTodo } from "lucide-react";
 
+import { Agenda } from "../components/home/Agenda";
 import { DayPanel } from "../components/home/DayPanel";
 import { MonthCalendar } from "../components/home/MonthCalendar";
 import { TaskRow } from "../components/items/TaskRow";
@@ -14,6 +15,7 @@ import { listItems } from "../lib/api";
 import { relativeTime, todayISO, todayLabel } from "../lib/dates";
 import { useI18n } from "../lib/i18n";
 import { queryKeys } from "../lib/queryKeys";
+import { useCalendarEvents } from "../lib/calendar";
 import { useHomeFeed } from "../lib/queries";
 import { useUi } from "../stores/ui";
 
@@ -45,6 +47,8 @@ export function HomePage() {
     return () => window.clearTimeout(timer);
   }, []);
   const tasks = home.data?.today_tasks ?? [];
+  const today = todayISO();
+  const agenda = useCalendarEvents(today, today).byDay.get(today) ?? [];
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-10">
@@ -89,6 +93,11 @@ export function HomePage() {
       ) : null}
       <section>
         <h2 className="mb-2 text-[13px] text-fg-muted">{t("home.today")}</h2>
+        {agenda.length > 0 ? (
+          <div className="mb-3">
+            <Agenda events={agenda} />
+          </div>
+        ) : null}
         {home.isPending ? <p className="font-mono text-[13px] text-fg-muted">{t("common.loading")}</p> : null}
         {home.isError ? <p className="text-fg-secondary">{t("home.loadError")}</p> : null}
         {tasks.length === 0 && !home.isPending ? (

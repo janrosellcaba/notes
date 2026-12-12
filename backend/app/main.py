@@ -6,6 +6,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import uuid4
 
+import httpx
+
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -15,7 +17,7 @@ from starlette.types import Scope
 from app.config import Settings, validate_startup
 from app.db import Database
 from app.errors import register_exception_handlers
-from app.routers import auth, backup, contexts, docs, health, home, integrations, items, projects, search
+from app.routers import auth, backup, calendar, contexts, docs, health, home, integrations, items, projects, search
 from app.routers import settings as settings_router
 from app.routers.auth import ensure_admin_user
 from app.services.items import purge_expired_trash
@@ -71,9 +73,11 @@ async def lifespan(app: FastAPI):
         await tenancy.ensure_user_contexts(database, str(admin["id"]))
     await tenancy.purge_legacy_shared_demo(database)
     await purge_expired_trash(database)
+    app.state.http = httpx.AsyncClient(timeout=httpx.Timeout(15.0))
     try:
         yield
     finally:
+        await app.state.http.aclose()
         await database.close()
 
 
@@ -141,6 +145,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(settings_router.router)
     app.include_router(backup.router)
     app.include_router(integrations.router)
+    app.include_router(calendar.router)
     if STATIC_DIR.is_dir():
         app.mount("/", SPAStaticFiles(directory=STATIC_DIR, html=True), name="spa")
     return app

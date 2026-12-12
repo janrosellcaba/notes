@@ -17,6 +17,6 @@ async def read_integrations(request: Request) -> Integrations:
     settings = request.app.state.settings
     return Integrations(
         ai=AIIntegration(configured=bool(settings.ai_api_key.strip()), provider=None),
-        google_calendar=CalendarIntegration(configured=bool(settings.google_calendar_client_id.strip())),
+        google_calendar=CalendarIntegration(configured=settings.google_calendar_ready),
         microsoft_calendar=CalendarIntegration(configured=bool(settings.ms_graph_client_id.strip())),
     )

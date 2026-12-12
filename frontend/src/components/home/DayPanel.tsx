@@ -13,6 +13,8 @@ import { TaskEditor } from "../items/TaskEditor";
 import { Modal } from "../ui/Modal";
 import { PriorityMark } from "../ui/PriorityMark";
 import { StatusSelect } from "../ui/StatusSelect";
+import { useCalendarEvents } from "../../lib/calendar";
+import { Agenda } from "./Agenda";
 
 function dayLabel(day: string, language: string): string {
   const [year, month, date] = day.split("-").map(Number);
@@ -69,7 +71,8 @@ export function DayPanel({
     () => (meetings.data?.items ?? []).filter((item) => createdOn(item.created_at) === day),
     [meetings.data, day],
   );
-  const empty = dayTasks.length === 0 && dayMeetings.length === 0;
+  const dayEvents = useCalendarEvents(day, day).byDay.get(day) ?? [];
+  const empty = dayTasks.length === 0 && dayMeetings.length === 0 && dayEvents.length === 0;
 
   function createTask() {
     onClose();
@@ -116,6 +119,13 @@ export function DayPanel({
           </div>
 
           {empty ? <p className="text-[13px] text-fg-muted">{t("calendar.emptyDay")}</p> : null}
+
+          {dayEvents.length > 0 ? (
+            <section>
+              <h3 className="mb-1.5 text-[12px] text-fg-muted">{t("calendar.agenda")}</h3>
+              <Agenda events={dayEvents} />
+            </section>
+          ) : null}
 
           {dayTasks.length > 0 ? (
             <section>

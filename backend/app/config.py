@@ -30,8 +30,22 @@ class Settings(BaseSettings):
     data_dir: Path = Path("/data")
 
     ai_api_key: str = ""
-    google_calendar_client_id: str = ""
+    # Google Calendar (read only). The redirect URI defaults to the first allowed origin.
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    google_redirect_uri: str = ""
     ms_graph_client_id: str = ""
+
+    @property
+    def google_calendar_ready(self) -> bool:
+        return bool(self.google_client_id.strip() and self.google_client_secret.strip())
+
+    @property
+    def google_callback_url(self) -> str:
+        if self.google_redirect_uri.strip():
+            return self.google_redirect_uri.strip()
+        origin = self.allowed_origin_list[0] if self.allowed_origin_list else ""
+        return f"{origin}/api/oauth/google/callback"
 
     @property
     def database_path(self) -> Path:

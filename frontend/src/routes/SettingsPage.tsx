@@ -33,6 +33,7 @@ import { useI18n, type MessageKey } from "../lib/i18n";
 import { queryKeys } from "../lib/queryKeys";
 import { useContexts } from "../lib/queries";
 import { useUi } from "../stores/ui";
+import { CalendarSettings } from "../components/settings/CalendarSettings";
 
 const SECTIONS = [
   { id: "account", label: "settings.account" },
@@ -490,11 +491,7 @@ export function SettingsPage() {
 
           <Panel id="integrations" title={t("settings.integrations")} description={t("settings.integrationsDetail")}>
             <div className="flex flex-col gap-3">
-              <IntegrationRow
-                title={t("settings.googleCalendar")}
-                detail={t("settings.calendarSoonDetail")}
-                action={t("settings.comingSoon")}
-              />
+              <CalendarSettings />
               <IntegrationRow
                 title={t("settings.microsoftCalendar")}
                 detail={t("settings.calendarSoonDetail")}
