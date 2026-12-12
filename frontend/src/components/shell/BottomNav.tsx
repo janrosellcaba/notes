@@ -5,6 +5,7 @@ import {
   FileText,
   Folder,
   Home,
+  ListChecks,
   ListTodo,
   Menu,
   Plus,
@@ -21,6 +22,7 @@ import { useUi } from "../../stores/ui";
 const DESTINATIONS: Record<NavId, { to: string; label: MessageKey; icon: typeof Home; end: boolean }> = {
   home: { to: "/", label: "nav.home", icon: Home, end: true },
   tasks: { to: "/tasks", label: "nav.tasks", icon: ListTodo, end: false },
+  review: { to: "/review", label: "nav.review", icon: ListChecks, end: false },
   notes: { to: "/notes", label: "nav.notes", icon: StickyNote, end: false },
   meetings: { to: "/meetings", label: "nav.meetings", icon: FileText, end: false },
   calendar: { to: "/calendar", label: "nav.calendar", icon: CalendarDays, end: false },

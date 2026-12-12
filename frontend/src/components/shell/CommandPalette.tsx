@@ -89,6 +89,14 @@ export function CommandPalette() {
       },
       {
         kind: "action",
+        id: "review",
+        label: t("search.openReview"),
+        icon: null,
+        color: null,
+        run: () => void navigate("/review"),
+      },
+      {
+        kind: "action",
         id: "trash",
         label: t("search.openTrash"),
         icon: null,

@@ -19,6 +19,7 @@ import { MeetingsPage } from "../routes/MeetingsPage";
 import { NotesPage } from "../routes/NotesPage";
 import { TasksPage } from "../routes/TasksPage";
 import { TrashPage } from "../routes/TrashPage";
+import { ReviewPage } from "../routes/ReviewPage";
 
 function RequireAuth() {
   const location = useLocation();
@@ -55,6 +56,7 @@ export function AppRouter() {
           />
           <Route path="tasks" element={<TasksPage />} />
           <Route path="trash" element={<TrashPage />} />
+          <Route path="review" element={<ReviewPage />} />
           <Route path="go/:title" element={<GoPage />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />

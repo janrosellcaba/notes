@@ -1,5 +1,6 @@
 """Item routes, including the AI stub."""
 
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Header, Query, Response, UploadFile
@@ -21,7 +22,7 @@ from app.schemas.item import (
     ItemType,
     ItemUpdate,
 )
-from app.services import attachments, items
+from app.services import attachments, format_utc, items
 
 router = APIRouter(prefix="/api/items", tags=["items"], dependencies=[Depends(get_current_user)])
 
@@ -64,6 +65,29 @@ async def list_items(
         roots=roots,
     )
     return ItemList(items=found, next_cursor=next_cursor)
+
+
+@router.get("/review", response_model=ItemList)
+async def review_queue(
+    today: str,
+    days: int = Query(default=14, ge=1, le=365),
+    user: CurrentUser = Depends(get_current_user),
+    db: Database = Depends(get_db),
+) -> ItemList:
+    """Open tasks untouched for ``days`` days and not planned for today or later."""
+    stale_before = format_utc(datetime.now(UTC) - timedelta(days=days))
+    found = await items.list_stale_tasks(db, user.id, stale_before=stale_before, today=today)
+    return ItemList(items=found, next_cursor=None)
+
+
+@router.post("/{item_id}/review", response_model=Item)
+async def mark_reviewed(
+    item_id: str,
+    user: CurrentUser = Depends(get_current_user),
+    db: Database = Depends(get_db),
+) -> Item:
+    """Keep the task unchanged; it leaves the review until it goes stale again."""
+    return await items.mark_reviewed(db, user.id, item_id)
 
 
 @router.post("", response_model=Item, status_code=201)

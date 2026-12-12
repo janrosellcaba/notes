@@ -209,6 +209,15 @@ export function purgeItem(id: string): Promise<void> {
   return api<void>(`/api/items/${encodeURIComponent(id)}/permanent`, { method: "DELETE" });
 }
 
+export function listReview(today: string, days = 14): Promise<ItemList> {
+  const params = new URLSearchParams({ today, days: String(days) });
+  return api<ItemList>(`/api/items/review?${params}`);
+}
+
+export function keepReviewed(id: string): Promise<Item> {
+  return api<Item>(`/api/items/${encodeURIComponent(id)}/review`, { method: "POST" });
+}
+
 export function listTrash(): Promise<ItemList> {
   return api<ItemList>("/api/items/trash");
 }

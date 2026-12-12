@@ -307,6 +307,48 @@ async def list_items(
     return [to_item(row) for row in page], next_cursor
 
 
+REVIEW_STATUSES = ("todo", "in_progress")
+
+
+async def list_stale_tasks(
+    db: Database, user_id: str, *, stale_before: str, today: str, limit: int = 200
+) -> list[Item]:
+    """Open top-level tasks nobody has touched or reviewed since ``stale_before``.
+
+    A task with a due date today or later is already planned, so it is left out.
+    Oldest first, so the review starts with what has waited longest.
+    """
+    if not _valid_day(today):
+        field_error("today", "today must be YYYY-MM-DD")
+    rows = await db.fetchall(
+        f"""
+        SELECT {_COLUMNS} {_FROM}
+        WHERE i.user_id = ? AND i.type = 'task'
+          AND i.deleted_at IS NULL AND i.archived_at IS NULL
+          AND i.parent_id IS NULL
+          AND i.status IN ({", ".join("?" for _ in REVIEW_STATUSES)})
+          AND (i.due_on IS NULL OR i.due_on < ?)
+          AND COALESCE(i.reviewed_at, i.updated_at) < ?
+        ORDER BY COALESCE(i.reviewed_at, i.updated_at) ASC, i.id ASC
+        LIMIT ?
+        """,
+        [user_id, *REVIEW_STATUSES, today, stale_before, limit],
+    )
+    return [to_item(row) for row in rows]
+
+
+async def mark_reviewed(db: Database, user_id: str, item_id: str) -> Item:
+    """Keep a task as is, but take it out of the review until it goes stale again."""
+    current = await get_item(db, user_id, item_id)
+    if current.type != "task":
+        field_error("type", "Only tasks can be reviewed")
+    await db.execute(
+        "UPDATE items SET reviewed_at = ? WHERE id = ? AND user_id = ?",
+        (utc_now(), item_id, user_id),
+    )
+    return await get_item(db, user_id, item_id)
+
+
 async def _next_position(tx: Reader, user_id: str, project_id: str | None, status: str) -> float:
     row = await tx.fetchone(
         f"""

@@ -4,6 +4,7 @@ import {
   FileText,
   Folder,
   Home,
+  ListChecks,
   ListTodo,
   PanelLeftClose,
   PanelLeftOpen,
@@ -14,7 +15,12 @@ import {
 import { cn } from "../../lib/cn";
 import { useI18n, type MessageKey } from "../../lib/i18n";
 import { DEFAULT_NAV_ORDER, type NavId } from "../../lib/navOrder";
+import { useQuery } from "@tanstack/react-query";
+
+import { listReview } from "../../lib/api";
+import { todayISO } from "../../lib/dates";
 import { useProjectList } from "../../lib/queries";
+import { queryKeys } from "../../lib/queryKeys";
 import { useUi } from "../../stores/ui";
 import { ContextMark } from "./ContextMark";
 
@@ -24,6 +30,7 @@ const DESTINATIONS: Record<
 > = {
   home: { to: "/", label: "nav.home", icon: Home, end: true },
   tasks: { to: "/tasks", label: "nav.tasks", icon: ListTodo, end: false },
+  review: { to: "/review", label: "nav.review", icon: ListChecks, end: false },
   notes: { to: "/notes", label: "nav.notes", icon: StickyNote, end: false },
   meetings: { to: "/meetings", label: "nav.meetings", icon: FileText, end: false },
   calendar: { to: "/calendar", label: "nav.calendar", icon: CalendarDays, end: false },
@@ -40,6 +47,9 @@ export function Sidebar() {
   const projects = useProjectList(contextId);
   const shortcuts = projects.data?.projects ?? [];
   const { t } = useI18n();
+  const today = todayISO();
+  const review = useQuery({ queryKey: queryKeys.review(today), queryFn: () => listReview(today) });
+  const reviewCount = review.data?.items.length ?? 0;
 
   return (
     <aside
@@ -67,7 +77,10 @@ export function Sidebar() {
               }
             >
               <Icon size={16} />
-              {collapsed ? null : <span className="truncate">{t(item.label)}</span>}
+              {collapsed ? null : <span className="flex-1 truncate">{t(item.label)}</span>}
+              {id === "review" && reviewCount > 0 && !collapsed ? (
+                <span className="font-mono text-[11px] text-fg-muted">{reviewCount}</span>
+              ) : null}
             </NavLink>
           );
         })}
