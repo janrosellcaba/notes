@@ -104,14 +104,17 @@ export function ReviewPage() {
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (event.metaKey || event.ctrlKey || event.altKey || isEditableTarget(event.target)) return;
+      if (useUi.getState().overlays.length > 0) return;
       const action = KEYS[event.key];
       if (!action) return;
+      // Capture phase: "d" is also the global "today panel" shortcut.
       event.preventDefault();
+      event.stopPropagation();
       if (action === "schedule") setScheduling((value) => !value);
       else void run(action);
     }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, { capture: true });
+    return () => window.removeEventListener("keydown", onKey, { capture: true });
   });
 
   const choices: { label: string; value: string }[] = [
