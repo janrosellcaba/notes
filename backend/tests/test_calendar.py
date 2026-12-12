@@ -91,6 +91,7 @@ async def google(tmp_path: Path, admin_password_hash: str) -> AsyncIterator[tupl
     )
     fake = FakeGoogle()
     async with running_app(settings) as (app, http):
+        fake.app = app  # type: ignore[attr-defined]
         await app.state.http.aclose()  # type: ignore[attr-defined]
         app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(fake.handler))  # type: ignore[attr-defined]
         login = await http.post("/api/auth/login", json={"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD})
@@ -186,3 +187,13 @@ async def test_calendar_needs_login(client: tuple[object, AsyncClient]) -> None:
     _app, http = client
     assert (await http.get("/api/calendar/accounts")).status_code == 401
     assert (await http.get("/api/oauth/google/callback", params={"code": "x", "state": "y"})).status_code == 401
+
+
+async def test_deleting_the_account_forgets_its_calendars(google: tuple[AsyncClient, FakeGoogle]) -> None:
+    http, fake = google
+    await _connect(http)
+    response = await http.request("DELETE", "/api/auth/account", json={"password": ADMIN_PASSWORD})
+    assert response.status_code == 204, response.text
+    db = fake.app.state.db  # type: ignore[attr-defined]
+    assert (await db.fetchone("SELECT COUNT(*) AS n FROM calendar_accounts"))["n"] == 0
+    assert (await db.fetchone("SELECT COUNT(*) AS n FROM calendar_sources"))["n"] == 0

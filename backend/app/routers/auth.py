@@ -185,6 +185,8 @@ async def delete_account(
     await database.execute("DELETE FROM items WHERE user_id = ?", (user.id,))
     await database.execute("DELETE FROM projects WHERE user_id = ?", (user.id,))
     await database.execute("DELETE FROM contexts WHERE user_id = ?", (user.id,))
+    # Connected calendars hold OAuth tokens; their calendar_sources go with them (ON DELETE CASCADE).
+    await database.execute("DELETE FROM calendar_accounts WHERE user_id = ?", (user.id,))
     await database.execute("DELETE FROM app_meta WHERE key = ?", (user_seed_marker(user.id),))
     await database.execute("DELETE FROM users WHERE id = ?", (user.id,))
 
